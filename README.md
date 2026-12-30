@@ -282,7 +282,7 @@ All alerts go to **Pushover** (`PUSHOVER_USER_KEY`, `PUSHOVER_APP_TOKEN` in `.en
 
 **Monitoring** (`make monitoring up`, `compose/monitoring.yml`)
 - **Uptime Kuma** (http://<nas>:3001) checks the containers' health and loads the public URL through Cloudflare, and pushes on failure. ⚠️ Claim the admin account immediately after the first start, because anyone on the LAN can.
-- **heartbeat** (`scripts/heartbeat.sh`) pings [Healthchecks.io](https://healthchecks.io) every 5 minutes: `HC_PING_URL_NAS` (alive) and `HC_PING_URL_BACKUP` (newest Immich DB dump < 26h old and > 1MB). If pings stop, Healthchecks.io alerts you. That covers what nothing on the NAS can report: the NAS itself, or the internet, being down. Run the tests with `sh scripts/tests/test_heartbeat.sh`.
+- **heartbeat** (`scripts/heartbeat.sh`) pings [Healthchecks.io](https://healthchecks.io) every 10 minutes: `HC_PING_URL_NAS` (alive) and `HC_PING_URL_BACKUP` (newest Immich DB dump < 26h old and > 1MB). If pings stop, Healthchecks.io alerts you. That covers what nothing on the NAS can report: the NAS itself, or the internet, being down. Run the tests with `sh scripts/tests/test_heartbeat.sh`.
 
 💡 Handy commands once everything is up and running
 ```sh

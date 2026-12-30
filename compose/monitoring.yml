@@ -19,7 +19,7 @@ services:
       HC_PING_URL_BACKUP: "${HC_PING_URL_BACKUP:-}"
       BACKUP_DIR: /backups
       BACKUP_MAX_AGE_HOURS: "26"
-      HEARTBEAT_INTERVAL_SECONDS: "300"
+      HEARTBEAT_INTERVAL_SECONDS: "600"   # matches the Healthchecks.io "nas" period (10m; grace 30m)
     volumes:
       - "../scripts:/scripts:ro"
       # Immich writes its daily DB dumps to <UPLOAD_LOCATION>/backups
