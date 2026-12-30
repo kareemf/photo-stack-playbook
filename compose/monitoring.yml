@@ -1,0 +1,42 @@
+# Monitoring
+# - heartbeat:   outbound pings to Healthchecks.io (hosted). Detects the cases nothing on the NAS can
+#                report itself: NAS down, internet down, Docker stuck, and stale Immich DB backups.
+#                See scripts/heartbeat.sh. HC_PING_URL_* come from .env (empty = dry run, logs only).
+# - uptime-kuma: inside-out checks (containers + the public URL via Cloudflare) -> Pushover.
+#                ⚠️ First start shows a setup page where anyone on the LAN can create the admin
+#                account. Claim it immediately at http://<nas>:3001 after the first `make monitoring up`.
+name: photostack
+
+services:
+  heartbeat:
+    container_name: heartbeat
+    image: curlimages/curl:latest
+    restart: unless-stopped
+    user: "0:0"   # NAS ACLs block the image's default non-root user from reading the mounts
+    entrypoint: ["sh", "/scripts/heartbeat.sh", "loop"]
+    environment:
+      HC_PING_URL_NAS: "${HC_PING_URL_NAS:-}"
+      HC_PING_URL_BACKUP: "${HC_PING_URL_BACKUP:-}"
+      BACKUP_DIR: /backups
+      BACKUP_MAX_AGE_HOURS: "26"
+      HEARTBEAT_INTERVAL_SECONDS: "300"
+    volumes:
+      - "../scripts:/scripts:ro"
+      # Immich writes its daily DB dumps to <UPLOAD_LOCATION>/backups
+      - "${UPLOAD_LOCATION}/backups:/backups:ro"
+
+  uptime-kuma:
+    container_name: uptime_kuma
+    image: louislam/uptime-kuma:2
+    restart: unless-stopped
+    ports:
+      - "3001:3001"
+    volumes:
+      - "${UPTIME_KUMA_DATA_LOCATION:-./uptime-kuma}:/app/data"
+      # read-only socket so Kuma can check container health ("Docker Container" monitors)
+      - "/var/run/docker.sock:/var/run/docker.sock:ro"
+
+networks:
+  default:
+    name: photo_net
+    external: true

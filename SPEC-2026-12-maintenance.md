@@ -123,14 +123,20 @@ Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 A reboot only *restarts* containers with their old config. Run once, from the repo on the NAS:
 
 ```sh
-cd /volume2/scratch/photo-stack-playbook && make all pull && make all up   # recreates only containers whose config changed
+cd /volume2/scratch/photo-stack-playbook
+docker compose -p watchtower down     # one-time: watchtower+diun move from project "watchtower" to "photostack"
+make all pull && make all up          # recreates only containers whose config changed
 ```
+
+⚠️ `make all up` now also starts the monitoring stack. Claim Uptime Kuma's admin account at http://dxp4800plus-f4f0.local:3001 right away.
 
 Queued changes:
 - [ ] Watchtower: `WATCHTOWER_NOTIFICATION_TITLE_TAG=photo-stack`
 - [ ] Diun: `hostname: nas`
 - [ ] Immich: Watchtower opt-out labels on `immich_postgres` / `immich_redis` (brief Immich restart, so do it when the phone isn't mid-upload)
 - [ ] Caddy: `caddy:latest` → `caddy:2` (brief proxy blip)
+- [ ] All compose files share project name `photostack` (watchtower.yml was `watchtower`; with multiple `-f` files the last `name:` wins, so `make all` would have conflicted)
+- [ ] Monitoring stack first start (heartbeat + Uptime Kuma)
 
 ## Technical considerations & risks
 

@@ -5,7 +5,7 @@
 # - Diun: notify-only. Tells you when a new *major* Immich release exists, so you can upgrade by hand
 #   following the migration guide (see README "Upgrading Immich across major versions").
 # Both notify via Pushover (PUSHOVER_APP_TOKEN / PUSHOVER_USER_KEY in .env).
-name: watchtower
+name: photostack
 
 services:
   watchtower:

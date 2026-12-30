@@ -25,3 +25,6 @@ caddy_config/
 
 # Immich v4 server cache (default ./cache relative to compose/)
 compose/cache/
+
+# Uptime Kuma data (default ./uptime-kuma relative to compose/)
+compose/uptime-kuma/
