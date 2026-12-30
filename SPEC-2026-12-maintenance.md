@@ -111,7 +111,9 @@ Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 - [ ] Keep PhotoPrism README content in git history only; note retirement in README
 
 ### Phase 8 — Docs
-- [ ] README: upgrade runbook for majors, alerting overview, Access/share-proxy setup, Tailscale compose
+- [x] README: Immich-only intro/architecture/structure, deploy-via-`git push nas`, updates/monitoring/alerts, mobile-sync troubleshooting, major-upgrade runbook, Tailscale key-expiry note, quick-recovery refresh
+- [ ] README public-access (Cloudflare/Caddy) walkthrough still uses `prism.example.com` examples: clean up in Phase 9
+- [ ] README: Cloudflare Access + share-proxy setup (Phase 9)
 
 ### Phase 9 — Public exposure (last: most legwork)
 - [ ] Put `photos.<your-domain>` behind Cloudflare Access (free; email one-time PIN; allow-list your emails)

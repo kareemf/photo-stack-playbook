@@ -1,36 +1,26 @@
-# 📸 Immich + PhotoPrism Hybrid Photo-Stack Setup Playbook
+# 📸 Immich Photo-Stack Setup Playbook
 
-A guide to deploying a self-hosted photo management stack.
+A guide to deploying and operating a self-hosted photo management stack.
 
 ## Goal
-Run [Immich](https://immich.app) (a Google Photos analog for mobile photo uploads and sharing) and [PhotoPrism](https://photoprism.app) (for metadata management and archiving) on a **Mac** with a **Docker-capable NAS**, using:
+Run [Immich](https://immich.app) (a Google Photos analog for mobile photo uploads, browsing and sharing) on a **Docker-capable NAS** (or a Mac with NAS storage), using:
 
-* Shared NAS storage
-* Tailscale for secure remote access
-* Weekly automated backups via `launchd`
-* Version-controlled configuration
+* NAS storage (RAID) for originals and uploads; local SSD/NVMe for databases and caches
+* Tailscale for private remote access, Cloudflare Tunnel for public sharing
+* Automatic patch/minor updates (Watchtower), notify-only major-version alerts (Diun)
+* Monitoring with push alerts (Pushover): Uptime Kuma inside, Healthchecks.io outside
+* Version-controlled configuration, deployed with `git push nas`
 
-### Why Both Tools 
-Each tool has different capabilities/strengths
-
-* Immich has
-  * A mobile app for [auto-uploads](https://docs.immich.app/features/automatic-backup)
-  * [Sharing](https://docs.immich.app/features/sharing) support (both albums and one-off links)
-* PhotoPrism has
-  * Better RAW support
-    * [Immich wants to #exclude-raws](#exclude-raws) vs [PP's goal of supporting](https://docs.photoprism.app/developer-guide/media/raw/)
-  * More focus on the (solitary) organization experience 
+!!! Note "PhotoPrism was retired (Dec 2026)"
+  The stack originally paired Immich with [PhotoPrism](https://photoprism.app) for metadata curation. In practice two libraries were too much friction, and Immich alone is sufficient. PhotoPrism's final DB dump and sidecar YAML metadata were archived to `/volume1/photos/backups/photoprism-final-2026-12-30/`. See git history (before `maintenance/2026-12`) for its setup docs.
 
 ### 🔄 Daily Usage / Workflow
 
-1. **Auto uploads from phones** → Immich uploads → `/photos/uploads/from-immich/`
-2. **Browse & share** → Immich reads `/photos/originals` (read-only)
-3. **Curation** → in PhotoPrism, import new uploads into `/photos/originals/YYYY/...`
-4. **Archiving** → PhotoPrism updates metadata
-   1. Tag, rate, add keywords; PP writes XMP/sidecars.
-   2. Work with RAW files
-5. Run weekly DB backups → NAS `/photos/backups/`
-6. Remote access via Tailscale (private) or Caddy (public)
+1. **Auto uploads from phones** → Immich → `/photos/uploads/from-immich/`
+2. **Browse & share** → Immich also reads `/photos/originals` (external library, read-only)
+3. **Backups** → Immich dumps its DB daily (02:00) to `<UPLOAD_LOCATION>/backups`; the heartbeat alerts if one is missing
+4. **Updates** → Watchtower applies patch/minor updates nightly; Diun pushes when a new Immich major is out (upgrade by hand, see [Upgrading Immich across major versions](#upgrading-immich-across-major-versions))
+5. **Remote access** → Tailscale (private) or Cloudflare Tunnel + Caddy (public)
 
 ### Documentation Principles
 * Automate where possible, document what remains
@@ -40,34 +30,41 @@ Each tool has different capabilities/strengths
 
 ```mermaid
 graph TD
-  A[Mobile Devices 📱] -->|Auto Upload| B(Immich on Mac)
-  B -->|Read-only view| C[/NAS: /photos/originals/]
-  C <-->|Manage metadata| D(PhotoPrism on NAS or Mac)
-  B -->|Share & Browse| A
-  B -->|DB + config backups| E[/NAS: /photos/backups/]
-  D -->|DB + config backups| E
+  A[Mobile Devices 📱] -->|Auto Upload: local URL on Wi-Fi| B(Immich)
+  A -->|Away: Cloudflare Tunnel or Tailscale| G(Caddy)
+  G --> B
+  B -->|Read-only external library| C[/NAS: /photos/originals/]
+  B -->|Uploads| U[/NAS: /photos/uploads/from-immich/]
+  B -->|Daily DB dump| E[/uploads/from-immich/backups/]
+  W(Watchtower + Diun) -->|updates / notices| P[Pushover 📲]
+  K(Uptime Kuma) -->|down alerts| P
+  H(heartbeat) -->|pings| HC[Healthchecks.io]
+  HC -->|NAS silent / backup stale| P
 
-  subgraph "Mac (Docker host)"
+  subgraph "UGREEN DXP4800 Plus (Docker host)"
     B
-  end
-
-  subgraph "UGREEN DXP4800 (NAS)"
+    G
+    W
+    K
+    H
     C
-    D
+    U
     E
   end
 ```
 
 ### 🧩 Summary Table
 
-| Task                | Tool       | Host | Notes                       |
-| ------------------- | ---------- | ---- | --------------------------- |
-| Auto uploads        | Immich     | Mac  | Mobile → NAS                |
-| Metadata management | PhotoPrism | NAS  | XMP + tagging               |
-| Private access      | Tailscale  | All  | Encrypted mesh VPN          |
-| Public sharing      | Caddy      | Mac  | HTTPS + domain              |
-| Weekly backup       | launchd    | Mac  | To NAS `/photos/backups`    |
-| Auto updates        | Watchtower | Mac  | Daily at 3AM EST            |
+| Task                    | Tool                     | Notes                                           |
+| ----------------------- | ------------------------ | ----------------------------------------------- |
+| Auto uploads & sharing  | Immich                   | Mobile → NAS                                    |
+| Private access          | Tailscale                | Encrypted mesh VPN; disable node key expiry     |
+| Public sharing          | Cloudflare Tunnel + Caddy| HTTPS + custom domain, no port forwarding       |
+| DB backups              | Immich built-in          | Daily 02:00 → `<UPLOAD_LOCATION>/backups`       |
+| Patch/minor updates     | Watchtower (fork)        | Nightly 3AM; DBs opted out                      |
+| Major-version notices   | Diun                     | Notify-only                                     |
+| Service monitoring      | Uptime Kuma              | Containers + public URL → Pushover              |
+| Dead-man's switch       | Healthchecks.io          | NAS alive + backup freshness → Pushover/email   |
 
 ## 📂 Repository Structure
 
@@ -75,42 +72,38 @@ graph TD
 photo-stack/
 ├── compose/
 │   ├── immich.yml
-│   ├── photoprism.yml
 │   ├── caddy.yml
 │   ├── cloudflare.yml
-│   └── watchtower.yml
+│   ├── tailscale.yml
+│   ├── watchtower.yml      # Watchtower + Diun
+│   ├── monitoring.yml      # heartbeat + Uptime Kuma
+│   └── diun/images.yml
 ├── scripts/
-│   └── setup_nas_mount.sh
-│   └── setup_backup_launch_agent.sh
-│   └── backup_photo_dbs.sh
+│   ├── heartbeat.sh        # Healthchecks.io pings (tests in scripts/tests/)
+│   ├── setup_nas_mount.sh  # Mac host only
 │   └── ...
 ├── Caddyfile.example
 ├── .env.example
-├── .gitignore
+├── OPS-LOG-2026-12.md      # command-by-command record of the Dec 2026 recovery
+├── SPEC-2026-12-maintenance.md
 └── README.md
 ```
 
 ## 📂 NAS Directory Structure
 
-Subject to change but hopefully helpful overview
-
 ```
-/photos/
-├── originals/                 # Main library (RAW/JPG/Video)
-├── uploads/
-│   ├── from-immich/           # Mobile auto-upload inbox
-└── backups/                   # DB and config backups
+/volume1/photos/                    # RAID array
+├── originals/                      # Main library (RAW/JPG/Video), Immich external library (read-only)
+├── uploads/from-immich/            # Immich UPLOAD_LOCATION
+│   └── backups/                    # Immich daily DB dumps
+└── backups/                        # Manual dumps, archives
     ├── immich/
-    └── photoprism/
-```
+    └── photoprism-final-2026-12-30/
 
-On the host machine
-```
-~/
-├── photoprism/                # PP DB + sidecars
-│   ├── storage/
-├── immich/                    # Immich DB
-│   └── postgres/
+/volume2/scratch/                   # NVMe (fast, single disk)
+├── immich/postgres/                # DB_DATA_LOCATION
+├── immich/cache/                   # IMMICH_CACHE_LOCATION (v4+)
+└── photo-stack-playbook/           # this repo (deploy target)
 ```
 
 ## 🧮 Setup Instructions
@@ -136,7 +129,6 @@ On the host machine storage device
 Put your database files (a couple GBs) on a local drive, ideally SSD
 
 ```sh
-mkdir -p ~/photoprism/
 mkdir -p ~/immich/
 ```
 
@@ -147,7 +139,7 @@ On your storage device
 !!! note: replace `/volume1` with the appropriate value for your NAS
 
 ```sh
-mkdir -p /volume1/photos/{originals,uploads/from-immich,photoprism/{storage},immich,backups}
+mkdir -p /volume1/photos/{originals,uploads/from-immich,backups/immich}
 ```
 
 ...or do it manually
@@ -190,8 +182,8 @@ This drops a direct map in `/etc/auto_master.d/photo-stack.autofs` and `/etc/aut
   ```
   
 !!! Note "Empty folders in container"
-  If your host machine has correctly mounted the NFS drive(s) (`source .env && ls "$NAS_MOUNT_POINT"/originals` returns expected content) but your containers' report them as empty (`docker compose --env-file .env -f compose/photoprism.yml exec photoprism ls -al originals` and/or `docker compose --env-file .env -f compose/immich.yml exec immich-server ls -al /originals` are empty), then
-  - Restart the container. NFS mounts after container boot aren't propagated: `docker compose --env-file .env -f compose/photoprism.yml restart photoprism`
+  If your host machine has correctly mounted the NFS drive(s) (`source .env && ls "$NAS_MOUNT_POINT"/originals` returns expected content) but your containers' report them as empty (`docker compose --env-file .env -f compose/immich.yml exec immich-server ls -al /originals` is empty), then
+  - Restart the container. NFS mounts after container boot aren't propagated: `docker compose --env-file .env -f compose/immich.yml restart immich-server`
   - Check NFS permissions. Make sure that "All users mapped as admin" is enabled so that Docker's users have access to the host user's mounts
 
 Remove `/etc/auto_photo_stack` and the snippet from `/etc/auto_master.d` if you ever want to undo it.
@@ -212,7 +204,7 @@ If you change `NAS_MOUNT_POINT`, remember to update any Docker bind mounts (see 
 ### 🐳 Docker Compose
 
 #### Docker Desktop: Increase Resource Allocations
-Photoprism in particular is resource intensive
+Immich's machine learning (smart search, faces) is resource intensive
 
 Docker Desktop -> Settings -> Resources:
 - Swap: at least 4GB
@@ -220,12 +212,12 @@ Docker Desktop -> Settings -> Resources:
 - CPU limit: max out or close
 
 !!! Note: "Signs of insufficient resources"
-  You'll know you don't have sufficient memory allocated if/when programs like `photoprism index` terminate with `Error 137`, which is an out-of-memory exception 
+  You'll know you don't have sufficient memory allocated if/when containers terminate with `Error 137`, which is an out-of-memory exception 
 
 Apply and restart
 
 #### FYI: Makefile Helpers
-Keeps the `.env` file wired in and lets you control Immich, PhotoPrism, or Caddy:
+Keeps the `.env` file wired in and lets you control each stack (`immich`, `caddy`, `cloudflare`, `tailscale`, `watchtower`, `monitoring`) or `all`:
 
 
 !!! Note: Installing `make`
@@ -243,25 +235,21 @@ Once `make` is installed, the following commands are some of those available:
 ```bash
 make pull # Refresh images for all stacks
 make immich pull
-make photoprism pull
 make caddy pull
 make watchtower pull
 
 make up # Start all stacks
 make immich up
-make photoprism up
 make caddy up
 make watchtower up
 
 make down # Stop all stacks
 make immich down
-make photoprism down
 make caddy down
 make watchtower down
 
 make logs follow
 make immich logs
-make photoprism logs
 make caddy logs
 make watchtower logs
 make logs # Aggregated tail logs for all stacks (tail=100, follow)
@@ -270,54 +258,42 @@ make logs # Aggregated tail logs for all stacks (tail=100, follow)
 Internally the Makefile shells out to `docker compose --env-file .env -f compose/<stack>.yml …`.
 Override `ENV_FILE`, `STACK`, or `TAIL` on the command line if needed (e.g. `make STACK=immich TAIL=200 logs`).
 
-#### Automatic Updates with Watchtower
+#### Deploying Changes to the NAS
 
-[Watchtower](https://containrrr.dev/watchtower/) automatically monitors and updates all Docker containers when new images are available.
+The repo on the NAS (`/volume2/scratch/photo-stack-playbook`) is a push target. Edit on your laptop, commit, then:
 
-**Configuration:**
-- **Schedule:** Daily at 3AM EST (8AM UTC)
-- **Scope:** Monitors ALL containers (Immich, PhotoPrism, Caddy, Cloudflared)
-- **Cleanup:** Automatically removes old images after updating
-- **Zero downtime:** Restarts containers with updated images
-
-**Usage:**
-```bash
-# Start Watchtower (included in 'make up')
-make watchtower up
-
-# View logs
-make watchtower logs
-
-# Stop Watchtower
-make watchtower down
+```sh
+git remote add nas reem@<nas-host>:/volume2/scratch/photo-stack-playbook   # once
+git push origin <branch> && git push nas <branch>
 ```
 
-**Note:** Watchtower runs as a single service but monitors all containers on your Docker host via the Docker socket. You don't need to add it to each compose file.
+The NAS repo has `receive.denyCurrentBranch=updateInstead` (the push updates its files, and is refused if files were edited on the NAS directly) and `core.fileMode=false` (NAS ACLs make every file executable). The NAS needs no GitHub credentials.
 
+Pushing updates files only. Apply with `make <stack> up`, which recreates only containers whose config changed. A reboot just *restarts* containers with their old config.
+
+#### Updates, Monitoring & Alerts
+
+All alerts go to **Pushover** (`PUSHOVER_USER_KEY`, `PUSHOVER_APP_TOKEN` in `.env`).
+
+**Updates** (`make watchtower up`, `compose/watchtower.yml`)
+- **Watchtower** ([nicholas-fedor fork](https://github.com/nicholas-fedor/watchtower); the original containrrr image is archived) runs nightly at 3AM. It applies whatever each container's **pinned tag** points to: `immich-*:v4` → latest v4.x.y, never v5; `caddy:2` → 2.x. It pushes only when something was updated or failed.
+- **Databases are never auto-updated**: `immich_postgres` and `immich_redis` carry `com.centurylinklabs.watchtower.enable=false`.
+- **Diun** watches the Immich repo and pushes when a new **major** (`vN.0.0`) appears. It changes nothing. See [Upgrading Immich across major versions](#upgrading-immich-across-major-versions).
+
+**Monitoring** (`make monitoring up`, `compose/monitoring.yml`)
+- **Uptime Kuma** (http://<nas>:3001) checks the containers' health and loads the public URL through Cloudflare, and pushes on failure. ⚠️ Claim the admin account immediately after the first start, because anyone on the LAN can.
+- **heartbeat** (`scripts/heartbeat.sh`) pings [Healthchecks.io](https://healthchecks.io) every 5 minutes: `HC_PING_URL_NAS` (alive) and `HC_PING_URL_BACKUP` (newest Immich DB dump < 26h old and > 1MB). If pings stop, Healthchecks.io alerts you. That covers what nothing on the NAS can report: the NAS itself, or the internet, being down. Run the tests with `sh scripts/tests/test_heartbeat.sh`.
 
 💡 Handy commands once everything is up and running
 ```sh
 make immich down && make immich up && make immich logs follow
 ```
 
-```sh
-make photoprism down && make photoprism up && make photoprism logs follow
-```
-
-```sh
-make photoprism index          # runs photoprism index --cleanup
-make photoprism index force    # includes --force for a full reindex
-```
-
 #### Manual Commands
 ```bash
-# Start Immich (Mac mini)
+# Start Immich
 make immich pull
 make immich up
-
-# Start PhotoPrism (NAS or Mac)
-make photoprism pull
-make photoprism up
 ```
 
 #### Check Container Logs and Health
@@ -334,7 +310,6 @@ OR
 
 ```sh
 docker compose --env-file .env -f compose/immich.yml logs -f --tail=100 immich-server
-docker compose --env-file .env -f compose/photoprism.yml logs -f --tail=100 photoprism
 ```
 
 !!! Note
@@ -342,7 +317,6 @@ docker compose --env-file .env -f compose/photoprism.yml logs -f --tail=100 phot
  
 #### Addresses
 
-PhotoPrism should be available at http://127.0.0.1:2342/
 Immich should be available at http://127.0.0.1:2283/
 
 ### Immich:
@@ -379,36 +353,42 @@ Use your `IMMICH_PUBLIC_DOMAIN` (e.g. https://immich.example.com) as the "Extern
 !!! Note "Cloud flare Tunnel has a 100mb file limit"
 If you notice that movie backups are getting stuck and blocking other transfers, you're likely running into this file size issue. Switch to a local/direct connection that doesn't rely on tunneling.
 
-### Photoprism: Performance Considerations & Troubleshooting
-#### Empty index after restart
-- Keep `/photoprism/storage` (which holds the DB, thumbsnails, sidecars, etc.) on local disk (ideally SSD) instead of NAS
-  - Impact: If storage isn’t mounted to a persistent volume, PhotoPrism may come up with a fresh, empty index after a container update or restart. Docs [discourage NAS storage](https://docs.photoprism.app/getting-started/troubleshooting/performance/?utm_source=chatgpt.com#storage)
+#### Mobile app: photos not uploading
 
-#### Only partially indexing (sometimes not indexing subfolders)
-- Increase Docker resources available to docker (Cores, RAM, and Swap)
-- Mount NAS drives via NFS instead of SMB
-  - More stable and performant during indexation
-- Possible red herring: Use the “Library → Index” view as source of truth.
+Symptoms: the Backup screen says everything is backed up, but timeline thumbnails show a crossed-out cloud ("on device only"), and the server gets no uploads. **Trust the icons.** The counts only cover what's in the app's local index.
 
+1. Check the server version is supported by the app. A v4 app needs a v3+ server: `curl -s https://<domain>/api/server/version`
+2. Turn on app logging: Settings → Advanced → Troubleshooting on, log level FINEST. Toggle backup, wait, then export the log. `DeviceSyncService | No media changes detected. Skipping sync` with only a handful of upload candidates means the **local index is stale**.
+3. Fix: Settings → Sync Status → **Reset SQLite Database**. This is the app's local DB only; the server and Apple Photos are untouched. Then re-enter the server URL, log in, set up networking (local/external URLs), **re-select backup albums** (the reset clears them, and the screen may show a cached list), and turn backup on.
+4. Keep the app in the foreground on Wi-Fi (local URL) while plugged in. iOS throttles background work.
 
-### Staggered First-Run Indexing
+Errors like `Asset not found on device … iCloud` / `PHPhotosErrorDomain 3201` / 0 B files are iCloud originals iOS can't provide (e.g. assets edited in other apps). Fix them in Apple Photos (Revert / Duplicate); they're not a server problem.
 
-Run PhotoPrism indexing first
-```sh
-make photoprism index
-```
-or
-```sh
-docker compose --env-file .env -f compose/photoprism.yml exec photoprism photoprism index --cleanup
-```
+### Upgrading Immich across major versions
 
-Then let Immich scan (it auto-indexes on start; if needed, restart after PP completes)
-```sh
-docker compose --env-file .env -f compose/immich.yml restart immich-server
-```
+Watchtower never crosses a major (`IMMICH_VERSION=v4` stays on v4). When Diun pushes "vN.0.0 available":
 
+1. Read the release notes and the migration guide (`https://immich.app/blog/vN-migration`). Diff the official `docker-compose.yml` (`https://github.com/immich-app/immich/releases/download/<tag>/docker-compose.yml`) against `compose/immich.yml`.
+2. Make sure the phone app's version is supported by the target server (and vice versa).
+3. Back up and verify:
+   ```sh
+   f=/volume1/photos/backups/immich/manual-pre-vN-$(date +%Y%m%dT%H%M%S).sql.gz
+   docker exec -t immich_postgres pg_dumpall --clean --if-exists --username=postgres | gzip > "$f"
+   gzip -t "$f" && zcat "$f" | grep -c '^CREATE TABLE'
+   ```
+4. Record baseline counts (assets, albums, users), e.g. `select count(*) from asset;` via `docker exec -i immich_postgres psql -U postgres -d immich`.
+5. Update `compose/immich.yml` on a branch, then `git push nas`. Validate and preview with `IMMICH_VERSION=vN docker compose --env-file .env -f compose/immich.yml config --images`.
+6. Pull first, while the old version keeps serving: `IMMICH_VERSION=vN docker compose --env-file .env -f compose/immich.yml pull`
+7. Switch: set `IMMICH_VERSION=vN` in `.env`, then `make immich up`.
+8. Verify: logs show migrations succeeded, "No schema drift detected", and listening on vN; counts match the baseline; web login and live updates work; the phone backs up.
+
+Don't skip majors: go v2 → v3 → v4, one at a time. Postgres major upgrades are a separate step; Immich ships an in-place `…-upgrade` image (see the v4 migration guide), so do it on its own day with its own backup.
 
 ## 💾 Backup DB + Configs to NAS
+
+**NAS host (current):** Immich's built-in job dumps the DB daily at 02:00 to `<UPLOAD_LOCATION>/backups` (on the RAID array), and the heartbeat alerts if a fresh one is missing. Take a manual `pg_dumpall` before any major upgrade (see above).
+
+**Mac host (legacy):** the `launchd` script below backs up from a Mac Docker host. Its PhotoPrism parts are obsolete.
 
 All DB/config backups are stored under `/photos/backups/`.
 
@@ -471,10 +451,12 @@ Use **Tailscale** for private, end-to-end encrypted access to your stack without
 
 Typical access pattern:
 
-* Immich → `https://mac.tailnet.ts.net:2283`
-* PhotoPrism → `https://mac.tailnet.ts.net:2342`
+* Immich → `http://nas.<tailnet>.ts.net:2283` (or via Caddy with Tailscale certs)
 
-Use [Access Control Lists (ACLs)](https://tailscale.com/kb/1018/acls)[ss Control Lists (ACLs)](https://tailscale.com/kb/1018/acls) to restrict access by user or device.
+!!! Note "Disable key expiry for the NAS"
+  Tailscale node keys expire (~180 days by default). A headless server silently drops off the tailnet when that happens (this caused a months-long outage in 2026). In the admin console: Machines → the NAS → **Disable key expiry**.
+
+Use [Access Control Lists (ACLs)](https://tailscale.com/kb/1018/acls) to restrict access by user or device.
 For secure collaboration, grant Tailnet access to trusted family devices only.
 
 Note that you do not need to run the Caddy container if this is where you plan to stop.
@@ -864,7 +846,6 @@ docker network create photo_net
 
 ##### 6. Restart services
 ```bash
-make photoprism down && make photoprism up && make photoprism logs follow
 make immich down && make immich up && make immich logs follow
 make caddy pull   # optional: fetch latest image
 make caddy down && make caddy up && make caddy logs follow
@@ -899,38 +880,27 @@ make caddy down && make caddy up && make caddy logs follow
 
 ## 🧰 Quick Recovery
 
-| Task.                   | Command                                                                                                                                                |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Rebuild Immich          | `docker compose --env-file .env -f immich.yml up -d --build`                                                                                           |
-| Rebuild PhotoPrism      | `docker compose --env-file .env -f photoprism.yml up -d --build`                                                                                       |
-| Restart all             | `make down && makup up`                                                                                                                                |
-| Stop all                | `make down`                                                                                                                                            |
-| Backup DBs              | `docker compose --env-file .env -f immich.yml exec immich-db pg_dumpall -U immich > immich_backup.sql`                                                 |
-| Update images & restart | `make pull && make up`                                                                                                                                 |
-|                         | `make immich pull && make immich up`                                                                                                                   |
-|                         | `make photoprism pull && make photoprism up`                                                                                                           |
-| Check launch agents     | tail ~/Library/Logs/photo-mount-error.log ~/Library/Logs/photo-mount.log ~/Library/Logs/photo-backup-dbs-error.log ~/Library/Logs/photo-backup-dbs.log |
-
-
-### Restoring PhotoPrism's own backup
-
-If you've moved PhotoPrism's storage location or need to restore from a backup (when `PHOTOPRISM_BACKUP_DATABASE: "true"` is enabled):
-
-```bash
-# First verify the backup exists from container's perspective
-docker compose -f compose/photoprism.yml exec photoprism ls -la /photoprism/storage/backup/mysql/
-
-# Restore from the latest backup file
-docker compose -f compose/photoprism.yml exec photoprism photoprism restore -i /photoprism/storage/backup/mysql/YYYY-MM-DD.sql
-```
-
-**Note:** Use the container path `/photoprism/storage/...`, not the host path. PhotoPrism automatically creates daily backups in `storage/backup/mysql/` when backup is enabled.
+| Task                     | Command                                                                                                    |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| Restart a stack          | `make immich down && make immich up`                                                                       |
+| Stop all                 | `make down`                                                                                                |
+| Apply config changes     | `git push nas <branch>`, then on NAS `make <stack> up`                                                     |
+| Backup Immich DB         | `docker exec -t immich_postgres pg_dumpall --clean --if-exists -U postgres \| gzip > immich-$(date +%F).sql.gz` |
+| Update images & restart  | `make pull && make up` (or per stack: `make immich pull && make immich up`)                                |
+| Immich version           | `curl -s https://<domain>/api/server/version`                                                              |
+| Test an alert            | `docker exec diun diun notif test`                                                                         |
+| Heartbeat dry run        | `docker exec heartbeat sh /scripts/heartbeat.sh once`                                                      |
 
 ## 📚 References
 
 ### Official Documentation
 - **Immich** – [https://immich.app/docs](https://immich.app/docs)
-- **PhotoPrism** – [https://docs.photoprism.app](https://docs.photoprism.app)
+- **Immich upgrade guides** – [v3 migration](https://immich.app/blog/v3-migration), [v4 migration](https://immich.app/blog/v4-migration)
+- **Watchtower (maintained fork)** – [https://github.com/nicholas-fedor/watchtower](https://github.com/nicholas-fedor/watchtower)
+- **Diun** – [https://crazymax.dev/diun/](https://crazymax.dev/diun/)
+- **Uptime Kuma** – [https://github.com/louislam/uptime-kuma](https://github.com/louislam/uptime-kuma)
+- **Healthchecks.io** – [https://healthchecks.io/docs/](https://healthchecks.io/docs/)
+- **Pushover API** – [https://pushover.net/api](https://pushover.net/api)
 - **Docker Compose** – [https://docs.docker.com/compose/](https://docs.docker.com/compose/)
 - **Docker Desktop for Mac** – [https://docs.docker.com/desktop/install/mac-install/](https://docs.docker.com/desktop/install/mac-install/)
 - **Tailscale** – [https://tailscale.com/kb/](https://tailscale.com/kb/)
