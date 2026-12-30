@@ -75,9 +75,10 @@ Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 ### Phase 3 — Tailscale
 - [x] Origin: UGOS Docker UI container; no native tailscale on host; state persisted; cause = expired node key + stale auth key
 - [x] `compose/tailscale.yml` written: reuses `/volume1/tailscale` state (keeps node identity `nas.tail349f91.ts.net`), `TS_AUTH_ONCE`, health check; validated on NAS
-- [ ] User: create one-off, pre-approved auth key → add `TS_AUTHKEY` to NAS `.env` (`read -rs "K?…"` method)
-- [ ] Cut over: `docker rm -f tailscale_tailscale-1 && make tailscale up` (remove the UGOS-created container first, or two tailscaleds share one state dir)
-- [ ] Re-authenticate (new auth key from admin console); **disable key expiry** for the NAS node; verify `https://<node>.ts.net` access
+- [x] Key expiry disabled in admin console (2026-12-30) → existing container reconnected on its own (`nas.tail349f91.ts.net`, 100.87.209.112). No auth key needed: state dir holds the identity
+- [ ] Cut over to repo-managed compose (optional, no auth key needed): `docker rm -f tailscale_tailscale-1 && make tailscale up`. Do it with the pending recreate
+- [x] Re-authenticated via **Disable key expiry**; `tailscale status` shows Running
+- [ ] Verify access from a tailnet device (laptop key expired 2026-04-09: re-login on the Mac)
 - [ ] Alerting (Phase 5) should cover "Tailscale container restarting/logged out"
 
 ### Phase 4 — Updates (Watchtower replacement + major-version notices)
