@@ -282,6 +282,25 @@ All alerts go to **Pushover** (`PUSHOVER_USER_KEY`, `PUSHOVER_APP_TOKEN` in `.en
 
 **Monitoring** (`make monitoring up`, `compose/monitoring.yml`)
 - **Uptime Kuma** (http://<nas>:3001) checks the containers' health and loads the public URL through Cloudflare, and pushes on failure. ⚠️ Claim the admin account immediately after the first start, because anyone on the LAN can.
+
+  <details><summary>Uptime Kuma setup</summary>
+
+  1. First start: database type **SQLite**, then create the admin account (store it in a password manager)
+  2. Settings → Notifications → Setup Notification: **Pushover** (user key + app token from `.env`), priority High. Check **Default enabled** and **Apply on all existing monitors**, then Test and Save
+  3. Settings → Docker Hosts: name `nas`, Socket, `/var/run/docker.sock`
+  4. Monitors (all with Retries: 2):
+
+     | Name | Type | Target | Interval |
+     |---|---|---|---|
+     | Immich API (internal) | HTTP(s) | `http://immich_server:2283/api/server/ping` | 60s |
+     | Immich (public) | HTTP(s) | `https://<public-domain>/api/server/ping` | 300s |
+     | immich_server / immich_postgres / immich_redis | Docker Container | container name, host `nas` | 60s |
+     | immich_machine_learning | Docker Container | `immich_machine_learning` | 120s |
+     | cloudflared / caddy | Docker Container | container name | 60s |
+     | tailscale | Docker Container | `tailscale` (or the UGOS-created `tailscale_tailscale-1`) | 120s |
+
+  Kuma reaches `immich_server` by name because it shares the `photo_net` Docker network. A Docker Container monitor goes down when the container stops, restarts in a loop, or reports unhealthy. Watchtower, Diun and the heartbeat aren't monitored here: if the heartbeat stops, Healthchecks.io alerts.
+  </details>
 - **heartbeat** (`scripts/heartbeat.sh`) pings [Healthchecks.io](https://healthchecks.io) every 10 minutes: `HC_PING_URL_NAS` (alive) and `HC_PING_URL_BACKUP` (newest Immich DB dump < 26h old and > 1MB). If pings stop, Healthchecks.io alerts you. That covers what nothing on the NAS can report: the NAS itself, or the internet, being down. Run the tests with `sh scripts/tests/test_heartbeat.sh`.
 
 💡 Handy commands once everything is up and running

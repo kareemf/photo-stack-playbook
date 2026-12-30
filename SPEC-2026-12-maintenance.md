@@ -76,7 +76,7 @@ Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 - [x] Origin: UGOS Docker UI container; no native tailscale on host; state persisted; cause = expired node key + stale auth key
 - [x] `compose/tailscale.yml` written: reuses `/volume1/tailscale` state (keeps node identity `nas.tail349f91.ts.net`), `TS_AUTH_ONCE`, health check; validated on NAS
 - [x] Key expiry disabled in admin console (2026-12-30) → existing container reconnected on its own (`nas.tail349f91.ts.net`, 100.87.209.112). No auth key needed: state dir holds the identity
-- [ ] Cut over to repo-managed compose (optional, no auth key needed): `docker rm -f tailscale_tailscale-1 && make tailscale up`. Do it with the pending recreate
+- [ ] Cut over to repo-managed compose (optional, no auth key needed): `docker rm -f tailscale_tailscale-1 && make tailscale up`. Do it with the pending recreate, then **update the Kuma monitor** target to `tailscale`
 - [x] Re-authenticated via **Disable key expiry**; `tailscale status` shows Running
 - [ ] Verify access from a tailnet device (laptop key expired 2026-04-09: re-login on the Mac)
 - [ ] Alerting (Phase 5) should cover "Tailscale container restarting/logged out"
@@ -90,7 +90,7 @@ Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 
 ### Phase 5 — Monitoring & alerting
 - [x] Pushover set up; test pushes delivered (banner confirmed)
-- [ ] Uptime Kuma on NAS: container health + HTTP checks for Immich (internal + public), Caddy, cloudflared → alert channel
+- [x] Uptime Kuma live (claimed 2026-12-30): Pushover notifications; 9 monitors (Immich API internal + public, immich_server/postgres/redis/ML, cloudflared, caddy, tailscale), all green
 - [x] Healthchecks.io (free): `nas` (10m/30m, pinged every 10m) + `immich-backup` (1d/3h); heartbeat container live since 2026-12-30 15:05 EST, both pings succeeding
 - [ ] Pushover integration subscribed + attached to both checks (user)
 - [ ] UGOS native notifications: disk/SMART, RAID, system updates
@@ -118,6 +118,7 @@ Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 - [ ] README: Cloudflare Access + share-proxy setup (Phase 9)
 
 ### Phase 9 — Public exposure (last: most legwork)
+- [ ] Kuma "Immich (public)" monitor will fail once Access is on: add Access service-token headers to it (or bypass `/api/server/ping`)
 - [ ] Put `photos.<your-domain>` behind Cloudflare Access (free; email one-time PIN; allow-list your emails)
 - [ ] Serve public share links from a separate public host (e.g. `share.<your-domain>`) via `immich-public-proxy`, which only exposes shared content and never the login/API; set Immich's "External domain" for share links
 - [ ] Phone app access: Tailscale when off-LAN, or Immich mobile custom headers with a Cloudflare Access service token
