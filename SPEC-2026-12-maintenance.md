@@ -91,7 +91,8 @@ Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 ### Phase 5 — Monitoring & alerting
 - [x] Pushover set up; test pushes delivered (banner confirmed)
 - [ ] Uptime Kuma on NAS: container health + HTTP checks for Immich (internal + public), Caddy, cloudflared → alert channel
-- [ ] External dead-man's switch (Healthchecks.io free) pinged by the NAS on a schedule, so "NAS fully down" still alerts; also pinged by backup jobs
+- [x] Healthchecks.io (free): `nas` (10m/30m) + `immich-backup` (1d/3h); heartbeat container live since 2026-12-30 15:05 EST, both pings succeeding
+- [ ] Pushover integration subscribed + attached to both checks (user)
 - [ ] UGOS native notifications: disk/SMART, RAID, system updates
 - [ ] Fire a test alert of each type
 
