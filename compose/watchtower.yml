@@ -12,7 +12,6 @@ services:
       WATCHTOWER_SCHEDULE: "0 0 8 * * *"
     volumes:
       - "/var/run/docker.sock:/var/run/docker.sock"
-      - "~/.docker/config.json:/config.json" # optional, for authentication if you have a Docker Hub account
 
 networks:
   default:

@@ -1,0 +1,129 @@
+# Spec: Photo-Stack Recovery, Upgrade, Hardening & Monitoring (Dec 2026)
+
+Status: **APPROVED 2026-12-30** — in progress
+
+Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
+
+## Purpose & user problem
+
+- Immich mobile sync stopped around July 2026, unnoticed for ~5 months
+- Watchtower runs, but with no notifications, so failures (and non-updates) are invisible
+- Immich is publicly reachable (by design, via Cloudflare Tunnel) while running an outdated version
+- Goal: restore syncing, bring everything up to date, close security gaps, and get low-friction alerting so this never goes silent again
+
+## Findings (diagnosis, 2026-12-30)
+
+- Host: UGREEN DXP4800 Plus (UGOS, Debian 12 base), Docker 26.1 (API 1.45). Working copy at `/volume2/scratch/photo-stack-playbook`
+- **Immich**: server v2.7.5 (`IMMICH_VERSION=v2`); latest is v4.0.1. Phone app is already on v4.0.1 (session table) — client/server major-version mismatch is the likely sync breaker
+- **Watchtower**: running daily, `notify=no`, `Updated=0`. It *was* working — the `v2` tag simply hasn't changed in ~8 months (v2 line ended; v3 released July 2026). Image is `containrrr/watchtower` (archived Dec 2025)
+- **Tailscale container**: `tailscale_tailscale-1`, `tailscale/tailscale:latest`, **2,550 restarts, logged out**. Created 2026-11-13 08:00 UTC = Watchtower's run time → Watchtower recreated it and it lost its auth state. Not managed by this repo (no compose labels). Explains why Tailscale access is down
+- **PhotoPrism**: exited 2026-08-28; its MariaDB exited 2026-12-24
+- **Postgres**: already on VectorChord 0.4.3 (`vchord`), no `vectors` extension in use → v3's pgvecto.rs removal is not a blocker
+- **Public surface**: `photos.<your-domain>` serves the Immich login page to anyone; `/api/server/version` discloses the version unauthenticated; password login is the only auth
+- **Repo drift**: NAS working copy is 1 commit behind `main`, has an uncommitted change (removed `~/.docker/config.json` mount from `watchtower.yml`), and macOS `._*` AppleDouble files
+- UGOS system update was in progress during diagnosis (Docker stopped)
+
+## Success criteria
+
+- [ ] Phone app backs up new photos to Immich; a test photo appears within minutes
+- [ ] Immich on v4.0.1 (pinned to `v4` major), DB on supported Postgres/VectorChord, no data loss (asset counts match pre-upgrade)
+- [ ] All containers on current images; no restart loops; NAS on latest UGOS
+- [ ] Immich UI/API not reachable by the public without passing Cloudflare Access; existing public share links still work for non-account holders
+- [ ] Tailscale private access works again and survives container updates/reboots
+- [ ] Alerts (push to phone) for: service down, NAS unreachable, update applied/failed, new major version available, backup missing. Each alert type verified by a deliberate test
+- [ ] Repo on NAS matches `main`; README documents the new runbooks
+
+## Scope & constraints
+
+- Docker host is the NAS; changes made from this laptop over SSH (`reem@dxp4800plus-f4f0.local`)
+- Read-only commands run freely; any state change (stop/start, upgrade, config edits on NAS) is announced first
+- Every Immich major step preceded by a verified DB backup
+- Update policy: auto-apply minor/patch within pinned majors; notify-only for majors; databases never auto-updated
+- Prefer free / no-account-required services; minimal new moving parts
+
+## Plan & TODOs
+
+### Phase 0 — Safety net
+- [x] Record baseline: 23,428 assets (20,217 image / 3,211 video, 0 trashed), 7 albums, 1 library, 0 shared links, 1 user, DB 354 MB. Uploads by month end at 2026-07 (182) — confirms sync break
+- [x] Manual `pg_dumpall` → `/volume1/photos/backups/immich/manual-pre-v3-20261230T112455-v2.7.5-pg14.sql.gz` (84 MB, gzip OK, 61 tables, 23,428 asset rows)
+- [x] Immich built-in daily DB backups exist at `/volume1/photos/uploads/from-immich/backups` (02:00 daily). Gap Dec 25–29 = Docker/NAS down those days
+- [x] `backup_photo_dbs.sh` is NOT running (last output Nov 2025; no crontab on NAS). Immich built-in backups supersede it; backup freshness to be monitored in Phase 5
+
+### Phase 1 — Repo reconciliation
+- [ ] Commit the `watchtower.yml` change upstream (or revert, after asking); add `._*` to `.gitignore`
+- [ ] `git pull` on NAS; decide whether to move the working copy out of `scratch/`
+
+### Phase 2 — Immich v2.7.5 → v3.x → v4.0.1
+- [ ] Read official v3 and v4 migration guides end-to-end before touching anything
+- [ ] v3: update `compose/immich.yml` from the v3 release compose file, remove deprecated env vars, `IMMICH_VERSION=v3`, pull/up, verify migrations complete
+- [ ] v4: update compose (`/cache` mount, DB image per v4 guide), `IMMICH_VERSION=v4`; check v4 origin-check behavior behind Caddy + Cloudflare (Host / X-Forwarded-* headers); verify websockets
+- [ ] Verify: version, asset counts vs baseline, phone sync, share link, ML search
+
+### Phase 2b — Postgres 14 → 19 (after v4 has run stably for a few days)
+- [ ] Fresh dump; restore into a **new** data dir on PG19 image per v4 guide; old PG14 dir left untouched for rollback
+- [ ] Verify extensions (vchord/vector), counts vs baseline, smart search; rebuild vector indexes if needed
+- [ ] Rollback path: point compose back at old dir + PG14 image
+
+### Phase 3 — Tailscale
+- [ ] Determine origin of the Tailscale container (UGOS app vs manual `docker run`) and whether UGOS has a native Tailscale package instead
+- [ ] Bring it into this repo as `compose/tailscale.yml` with a persisted state volume so updates don't log it out
+- [ ] Re-authenticate; disable key expiry for the NAS node; verify `https://<node>.ts.net` access
+
+### Phase 4 — Updates (Watchtower replacement + major-version notices)
+- [ ] Switch to maintained `nicholas-fedor/watchtower` fork, notifications → alert channel
+- [ ] Label-based opt-out for databases (`immich_postgres`, `immich_redis`, `photoprism_db`) and Tailscale-sensitive containers as needed
+- [ ] Pin `:latest` images to majors where sensible (e.g. `caddy:2`); keep digest pins Immich ships
+- [ ] Add a major-version notifier (Diun, notify-only) for Immich and others
+
+### Phase 5 — Monitoring & alerting
+- [ ] Alert channel set up and tested (see Open questions)
+- [ ] Uptime Kuma on NAS: container health + HTTP checks for Immich (internal + public), Caddy, cloudflared → alert channel
+- [ ] External dead-man's switch (Healthchecks.io free) pinged by the NAS on a schedule, so "NAS fully down" still alerts; also pinged by backup jobs
+- [ ] UGOS native notifications: disk/SMART, RAID, system updates
+- [ ] Fire a test alert of each type
+
+### Phase 6 — NAS hardening
+- [ ] UGOS fully updated (in progress); enable automatic security updates if available
+- [ ] SSH: key-only auth, disable password login; UGOS admin 2FA; confirm UGOS UI and SSH aren't exposed to WAN (router/UPnP check, UGREENlink remote access off if unused)
+- [ ] Clean up stale images (`alpine`, `hello-world`, dangling)
+
+### Phase 7 — PhotoPrism retirement
+- [ ] Final MariaDB dump of PhotoPrism DB to NAS backups (keep sidecars/YAML; originals untouched)
+- [ ] Remove `photoprism`/`photoprism_db` containers + images; drop `compose/photoprism.yml`, Makefile targets, Caddy/tunnel routes for the prism host
+- [ ] Keep PhotoPrism README content in git history only; note retirement in README
+
+### Phase 8 — Docs
+- [ ] README: upgrade runbook for majors, alerting overview, Access/share-proxy setup, Tailscale compose
+
+### Phase 9 — Public exposure (last: most legwork)
+- [ ] Put `photos.<your-domain>` behind Cloudflare Access (free; email one-time PIN; allow-list your emails)
+- [ ] Serve public share links from a separate public host (e.g. `share.<your-domain>`) via `immich-public-proxy`, which only exposes shared content and never the login/API; set Immich's "External domain" for share links
+- [ ] Phone app access: Tailscale when off-LAN, or Immich mobile custom headers with a Cloudflare Access service token
+- [ ] Defense in depth: Cloudflare WAF rate limit on `/api/auth/login`; verify no direct port exposure on router
+- [ ] Review existing share links (expiry, passwords)
+
+## Technical considerations & risks
+
+- Major Immich upgrades run DB migrations; rollback = restore DB dump + previous image tag
+- v4 origin check may break web UI/websockets behind proxies; mitigation: correct forwarded headers in Caddy
+- Cloudflare Access breaks the mobile app's direct use of the public URL unless service-token headers or Tailscale are used
+- Self-hosted monitoring can't report its own host being down → external heartbeat required
+- Watchtower recreating containers without persisted state (Tailscale lesson) — anything stateful must have volumes before auto-update is allowed
+
+## Out of scope
+
+- Off-site backup of originals
+- Migrating off UGOS / hardware changes
+
+## Open questions
+
+- Alert channel: ntfy vs Pushover (decision matrix presented)
+
+## Decisions
+
+- 2026-12-30: PhotoPrism retired (unused; multi-library friction). Immich is the sole photo interface
+- 2026-12-30: Cloudflare Access work moved to the final phase
+- 2026-12-30: Postgres 19 migration as a separate phase after v4 settles (PG14 is EOL Nov 2026)
+- 2026-12-30: Alerts: free or one-time cost only, no monthly fees; emergency-level alerts nice-to-have, not required. Push service: **Pushover** ($5 one-time); email copies not requested
+- 2026-12-30: Off-site backup explicitly out of scope
+- 2026-12-30: Single user today; friends & family accounts planned. NAS may become sole source of truth for some media (esp. video) → data-safety steps (backups before every upgrade, DB never auto-updated) are non-negotiable

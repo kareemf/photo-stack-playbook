@@ -19,3 +19,6 @@ caddy_config/
 # Logs & OS cruft
 *.log
 .DS_Store
+
+# macOS AppleDouble files (created when copying via SMB/Finder)
+._*
