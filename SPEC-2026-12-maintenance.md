@@ -50,8 +50,9 @@ Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 - [x] `backup_photo_dbs.sh` is NOT running (last output Nov 2025; no crontab on NAS). Immich built-in backups supersede it; backup freshness to be monitored in Phase 5
 
 ### Phase 1 — Repo reconciliation
-- [ ] Commit the `watchtower.yml` change upstream (or revert, after asking); add `._*` to `.gitignore`
-- [ ] `git pull` on NAS; decide whether to move the working copy out of `scratch/`
+- [x] Commit the `watchtower.yml` change; add `._*` to `.gitignore` (branch `maintenance/2026-12`)
+- [x] NAS working copy on `maintenance/2026-12` (pushed laptop → NAS over SSH; NAS has no GitHub key by design); `core.fileMode=false` on NAS
+- [ ] Decide whether to move the working copy (and Postgres data dir) out of `scratch/`: deferred, revisit during Phase 2b (new PG19 data dir is a natural moment)
 
 ### Phase 2 — Immich v2.7.5 → v3.x → v4.0.1
 - [ ] Read official v3 and v4 migration guides end-to-end before touching anything
