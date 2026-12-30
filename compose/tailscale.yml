@@ -12,7 +12,6 @@ services:
   tailscale:
     container_name: tailscale
     image: tailscale/tailscale:latest
-    hostname: "${TS_HOSTNAME:-nas}"
     restart: unless-stopped
     network_mode: host          # NAS services reachable at the node's tailnet IP / MagicDNS name
     environment:
