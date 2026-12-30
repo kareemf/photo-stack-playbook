@@ -101,8 +101,11 @@ Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 - [ ] Check the `/volume1` NVMe cache mode in UGOS (Storage). If read-write, switch to read-only cache (or add a 2nd NVMe as a mirror). Photos are the source of truth
 - [ ] Accept or mitigate `/volume2` single-NVMe risk (DB dumps exist; consider 2nd NVMe mirror later)
 - [x] Audit (read-only): root login off; 2 authorized keys; `reem` in docker group (root-equivalent); LAN listeners inventoried
-- [ ] SSH: confirm/disable password auth (needs sudo: `sudo sshd -T | grep passwordauth`); verify both authorized keys are yours
-- [ ] Router: no port forwards to the NAS; UPnP off (or no NAS mappings); UGREENlink remote access off if unused; UGOS admin 2FA
+- [x] SSH auth methods probed: server offers `publickey,password` → password auth is ON
+- [ ] SSH: user adds `/etc/ssh/sshd_config.d/00-key-only.conf` (`PasswordAuthentication no`), validate + reload, verify key login from a 2nd terminal; re-probe should show only `(publickey)`
+- [ ] Verify both authorized keys are yours
+- [x] Router: no port forwards, UPnP off (user confirmed 2026-12-30). Public access is only via the outbound Cloudflare Tunnel
+- [ ] UGREENlink remote access off if unused; UGOS admin 2FA
 - [ ] Clean up stale images (`alpine`, `hello-world`, dangling)
 
 ### Phase 7 — PhotoPrism retirement
