@@ -105,7 +105,8 @@ Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 - [ ] SSH: user adds `/etc/ssh/sshd_config.d/00-key-only.conf` (`PasswordAuthentication no`), validate + reload, verify key login from a 2nd terminal; re-probe should show only `(publickey)`
 - [ ] Verify both authorized keys are yours
 - [x] Router: no port forwards, UPnP off (user confirmed 2026-12-30). Public access is only via the outbound Cloudflare Tunnel
-- [ ] UGREENlink remote access off if unused; UGOS admin 2FA
+- [x] UGREENlink: never enabled (user); no relay processes, and all outbound TCP is Tailscale (DERP/control). Tailscale covers remote admin
+- [ ] UGOS admin 2FA
 - [ ] Clean up stale images (`alpine`, `hello-world`, dangling)
 
 ### Phase 7 — PhotoPrism retirement
