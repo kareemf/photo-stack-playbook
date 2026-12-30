@@ -19,6 +19,8 @@ services:
     volumes:
       # Do not edit the next line. If you want to change the media storage location on your system, edit the value of UPLOAD_LOCATION in the .env file
       - ${UPLOAD_LOCATION}:/data
+      # v4+: server cache (reverse geocoding etc., a few GB). Put on fast local storage (SSD); safe to delete.
+      - ${IMMICH_CACHE_LOCATION:-./cache}:/cache
       - /etc/localtime:/etc/localtime:ro
       - ${NAS_MOUNT_POINT}/originals:/originals:ro
     env_file:
@@ -43,7 +45,7 @@ services:
     volumes:
       - model-cache:/cache
     environment:
-      # Upstream v3.4.3+: use v2 ML models (default in v4). Triggers a one-time model download.
+      # v2 ML models (default from v4; explicit here to match upstream v3.4.3). One-time model download.
       MACHINE_LEARNING_MODEL_REVISION: v2
     env_file:
       - .env
@@ -53,7 +55,7 @@ services:
 
   redis:
     container_name: immich_redis
-    image: docker.io/valkey/valkey:9@sha256:418652cfb58ef879d4978c33553735d7147016032d5aefaa14c828e611eb9dfd
+    image: docker.io/valkey/valkey:9@sha256:3add1a336a920ea54770a001ab6feb3da5fceea96a40373a3a2cd469b815f0b7
     healthcheck:
       test: redis-cli ping | grep -q PONG || exit 1
     restart: unless-stopped

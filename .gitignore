@@ -22,3 +22,6 @@ caddy_config/
 
 # macOS AppleDouble files (created when copying via SMB/Finder)
 ._*
+
+# Immich v4 server cache (default ./cache relative to compose/)
+compose/cache/
