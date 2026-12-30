@@ -77,13 +77,14 @@ Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 - [ ] Alerting (Phase 5) should cover "Tailscale container restarting/logged out"
 
 ### Phase 4 — Updates (Watchtower replacement + major-version notices)
-- [ ] Switch to maintained `nicholas-fedor/watchtower` fork, notifications → alert channel
-- [ ] Label-based opt-out for databases (`immich_postgres`, `immich_redis`, `photoprism_db`) and Tailscale-sensitive containers as needed
-- [ ] Pin `:latest` images to majors where sensible (e.g. `caddy:2`); keep digest pins Immich ships
-- [ ] Add a major-version notifier (Diun, notify-only) for Immich and others
+- [x] `nickfedor/watchtower:1` deployed, Pushover notifications (only on update/failure), 3AM local
+- [x] Opt-out labels on `immich_postgres`, `immich_redis` in compose
+- [ ] Recreate Immich stack (quiet moment, after phone backlog) so the labels take effect
+- [x] `caddy:2` pinned in compose (applies on next Caddy recreate, Phase 9); Immich digest pins kept; cloudflared/tailscale stay on latest
+- [x] Diun (`crazymax/diun:4`) watching Immich for `vN.0.0` tags → Pushover; test notification sent
 
 ### Phase 5 — Monitoring & alerting
-- [ ] Alert channel set up and tested (see Open questions)
+- [x] Pushover set up; test pushes delivered (banner confirmed)
 - [ ] Uptime Kuma on NAS: container health + HTTP checks for Immich (internal + public), Caddy, cloudflared → alert channel
 - [ ] External dead-man's switch (Healthchecks.io free) pinged by the NAS on a schedule, so "NAS fully down" still alerts; also pinged by backup jobs
 - [ ] UGOS native notifications: disk/SMART, RAID, system updates
