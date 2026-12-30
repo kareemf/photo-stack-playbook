@@ -59,9 +59,11 @@ Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 - [x] Read official v3 and v4 migration guides (immich.app/blog/v3-migration, /v4-migration)
 - [x] v3.4.3: compose aligned (valkey 9, ML model revision v2), no removed env vars in use, `compose/.env` → symlink to `../.env`; 24 migrations OK, counts match
 - [x] v4.0.1: `/cache` → `/volume2/scratch/immich/cache` (NVMe), valkey digest bump, DB stays PG14 (Phase 2b); 13 migrations OK, indexes rebuilt, counts match, Helmet headers live
-- [ ] Browser check through public domain: login works, no cross-origin errors, live updates (websocket) work
+- [x] Browser check through public domain: login + websockets OK (no cross-origin errors)
 - [x] Version + counts verified
-- [ ] Phone sync (user): test photo backs up; check the app's backup screen for the ~5-month backlog draining
+- [x] Phone sync restored 2026-12-30 13:27 after app-side local DB reset + album reselection (see ops log). Backlog: 12,581 selected items draining
+- [ ] Backlog complete; then compare counts and check for duplicates vs the external library (Utilities → Review duplicates)
+- [ ] Turn the app's troubleshooting log level back down when done
 - [ ] Smart search returns results (after v2 ML model download)
 
 ### Phase 2b — Postgres 14 → 19 (after v4 has run stably for a few days)
