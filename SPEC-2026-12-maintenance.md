@@ -22,6 +22,7 @@ Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 - **Public surface**: `photos.<your-domain>` serves the Immich login page to anyone; `/api/server/version` discloses the version unauthenticated; password login is the only auth
 - **Repo drift**: NAS working copy is 1 commit behind `main`, has an uncommitted change (removed `~/.docker/config.json` mount from `watchtower.yml`), and macOS `._*` AppleDouble files
 - UGOS system update was in progress during diagnosis (Docker stopped)
+- **Storage**: `/volume1` (photos) = 4×8 TB RAID6, fronted by a **single-NVMe lvmcache**. If that cache is read-write (writeback), an NVMe failure can corrupt the array. `/volume2` (Immich DB, cache, repo) = **single NVMe, no redundancy**; mitigated by daily DB dumps to `/volume1`
 
 ## Success criteria
 
@@ -55,15 +56,19 @@ Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 - [ ] Decide whether to move the working copy (and Postgres data dir) out of `scratch/`: deferred, revisit during Phase 2b (new PG19 data dir is a natural moment)
 
 ### Phase 2 — Immich v2.7.5 → v3.x → v4.0.1
-- [ ] Read official v3 and v4 migration guides end-to-end before touching anything
-- [ ] v3: update `compose/immich.yml` from the v3 release compose file, remove deprecated env vars, `IMMICH_VERSION=v3`, pull/up, verify migrations complete
-- [ ] v4: update compose (`/cache` mount, DB image per v4 guide), `IMMICH_VERSION=v4`; check v4 origin-check behavior behind Caddy + Cloudflare (Host / X-Forwarded-* headers); verify websockets
-- [ ] Verify: version, asset counts vs baseline, phone sync, share link, ML search
+- [x] Read official v3 and v4 migration guides (immich.app/blog/v3-migration, /v4-migration)
+- [x] v3.4.3: compose aligned (valkey 9, ML model revision v2), no removed env vars in use, `compose/.env` → symlink to `../.env`; 24 migrations OK, counts match
+- [x] v4.0.1: `/cache` → `/volume2/scratch/immich/cache` (NVMe), valkey digest bump, DB stays PG14 (Phase 2b); 13 migrations OK, indexes rebuilt, counts match, Helmet headers live
+- [ ] Browser check through public domain: login works, no cross-origin errors, live updates (websocket) work
+- [x] Version + counts verified
+- [ ] Phone sync (user): test photo backs up; check the app's backup screen for the ~5-month backlog draining
+- [ ] Smart search returns results (after v2 ML model download)
 
 ### Phase 2b — Postgres 14 → 19 (after v4 has run stably for a few days)
-- [ ] Fresh dump; restore into a **new** data dir on PG19 image per v4 guide; old PG14 dir left untouched for rollback
+- [ ] Fresh dump; use the official in-place `ghcr.io/immich-app/postgres:19-vectorchord1.5.0-upgrade` image (keeps `14.bak` inside `DB_DATA_LOCATION` for rollback), then switch to `19-vectorchord1.5.0`
 - [ ] Verify extensions (vchord/vector), counts vs baseline, smart search; rebuild vector indexes if needed
-- [ ] Rollback path: point compose back at old dir + PG14 image
+- [ ] Rollback path (per guide): stop, delete `19` folder, move `14.bak` contents back, PG14 image; plus the pg_dumpall
+- [ ] Delete `14.bak` once stable
 
 ### Phase 3 — Tailscale
 - [ ] Determine origin of the Tailscale container (UGOS app vs manual `docker run`) and whether UGOS has a native Tailscale package instead
@@ -85,6 +90,8 @@ Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 
 ### Phase 6 — NAS hardening
 - [ ] UGOS fully updated (in progress); enable automatic security updates if available
+- [ ] Check the `/volume1` NVMe cache mode in UGOS (Storage). If read-write, switch to read-only cache (or add a 2nd NVMe as a mirror). Photos are the source of truth
+- [ ] Accept or mitigate `/volume2` single-NVMe risk (DB dumps exist; consider 2nd NVMe mirror later)
 - [ ] SSH: key-only auth, disable password login; UGOS admin 2FA; confirm UGOS UI and SSH aren't exposed to WAN (router/UPnP check, UGREENlink remote access off if unused)
 - [ ] Clean up stale images (`alpine`, `hello-world`, dangling)
 
