@@ -116,6 +116,20 @@ Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 - [ ] Defense in depth: Cloudflare WAF rate limit on `/api/auth/login`; verify no direct port exposure on router
 - [ ] Review existing share links (expiry, passwords)
 
+## Pending recreate (apply after next NAS update/reboot)
+
+A reboot only *restarts* containers with their old config. Run once, from the repo on the NAS:
+
+```sh
+cd /volume2/scratch/photo-stack-playbook && make all pull && make all up   # recreates only containers whose config changed
+```
+
+Queued changes:
+- [ ] Watchtower: `WATCHTOWER_NOTIFICATION_TITLE_TAG=photo-stack`
+- [ ] Diun: `hostname: nas`
+- [ ] Immich: Watchtower opt-out labels on `immich_postgres` / `immich_redis` (brief Immich restart, so do it when the phone isn't mid-upload)
+- [ ] Caddy: `caddy:latest` → `caddy:2` (brief proxy blip)
+
 ## Technical considerations & risks
 
 - Major Immich upgrades run DB migrations; rollback = restore DB dump + previous image tag

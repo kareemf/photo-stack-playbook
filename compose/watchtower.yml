@@ -20,6 +20,7 @@ services:
       WATCHTOWER_SCHEDULE: "0 0 3 * * *"
       WATCHTOWER_NOTIFICATION_URL: "pushover://shoutrrr:${PUSHOVER_APP_TOKEN}@${PUSHOVER_USER_KEY}/?priority=-1&title=photo-stack%3A%20updates"
       WATCHTOWER_NOTIFICATIONS_HOSTNAME: "nas"
+      WATCHTOWER_NOTIFICATION_TITLE_TAG: "photo-stack"   # title becomes "[photo-stack] Watchtower updates on nas"
       # Report mode + template: only notify when something was updated or failed (empty message = no push)
       WATCHTOWER_NOTIFICATION_REPORT: "true"
       WATCHTOWER_NOTIFICATION_TEMPLATE: |
@@ -43,6 +44,7 @@ services:
 
   diun:
     container_name: diun
+    hostname: nas   # shown in notifications ("triggered by nas host")
     restart: unless-stopped
     image: crazymax/diun:4
     command: serve
