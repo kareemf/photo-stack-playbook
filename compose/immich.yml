@@ -42,6 +42,9 @@ services:
     #   service: cpu # set to one of [armnn, cuda, rocm, openvino, openvino-wsl, rknn] for accelerated inference - use the `-wsl` version for WSL2 where applicable
     volumes:
       - model-cache:/cache
+    environment:
+      # Upstream v3.4.3+: use v2 ML models (default in v4). Triggers a one-time model download.
+      MACHINE_LEARNING_MODEL_REVISION: v2
     env_file:
       - .env
     restart: unless-stopped
@@ -50,9 +53,9 @@ services:
 
   redis:
     container_name: immich_redis
-    image: docker.io/valkey/valkey:8@sha256:81db6d39e1bba3b3ff32bd3a1b19a6d69690f94a3954ec131277b9a26b95b3aa
+    image: docker.io/valkey/valkey:9@sha256:418652cfb58ef879d4978c33553735d7147016032d5aefaa14c828e611eb9dfd
     healthcheck:
-      test: redis-cli ping || exit 1
+      test: redis-cli ping | grep -q PONG || exit 1
     restart: unless-stopped
 
   database:
@@ -71,6 +74,8 @@ services:
       - ${NAS_MOUNT_POINT}/originals:/originals:ro
     shm_size: 128mb
     restart: unless-stopped
+    healthcheck:
+      disable: false
 
 volumes:
   model-cache:
