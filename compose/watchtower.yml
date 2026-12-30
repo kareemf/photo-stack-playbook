@@ -1,17 +1,65 @@
+# Update tooling
+# - Watchtower (maintained fork of the archived containrrr/watchtower): auto-applies updates
+#   *within the tag each container is pinned to* (e.g. immich-server:v4 gets v4.x.y, never v5).
+#   Containers labelled com.centurylinklabs.watchtower.enable=false are skipped (databases).
+# - Diun: notify-only. Tells you when a new *major* Immich release exists, so you can upgrade by hand
+#   following the migration guide (see README "Upgrading Immich across major versions").
+# Both notify via Pushover (PUSHOVER_APP_TOKEN / PUSHOVER_USER_KEY in .env).
 name: watchtower
 
 services:
   watchtower:
     container_name: watchtower
     restart: unless-stopped
-    image: containrrr/watchtower
+    image: nickfedor/watchtower:1
     environment:
+      TZ: "${TZ:-America/New_York}"
       WATCHTOWER_CLEANUP: "true"
       WATCHTOWER_INCLUDE_RESTARTING: "true"
-      # Schedule: 3AM EST = 8AM UTC (cron format: second minute hour day month weekday)
-      WATCHTOWER_SCHEDULE: "0 0 8 * * *"
+      # 3AM local time (cron: second minute hour day month weekday)
+      WATCHTOWER_SCHEDULE: "0 0 3 * * *"
+      WATCHTOWER_NOTIFICATION_URL: "pushover://shoutrrr:${PUSHOVER_APP_TOKEN}@${PUSHOVER_USER_KEY}/?priority=-1&title=photo-stack%3A%20updates"
+      WATCHTOWER_NOTIFICATIONS_HOSTNAME: "nas"
+      # Report mode + template: only notify when something was updated or failed (empty message = no push)
+      WATCHTOWER_NOTIFICATION_REPORT: "true"
+      WATCHTOWER_NOTIFICATION_TEMPLATE: |
+        {{- if .Report -}}
+          {{- with .Report -}}
+            {{- if ( or .Updated .Failed ) -}}
+        {{len .Updated}} updated, {{len .Failed}} failed ({{len .Scanned}} scanned)
+              {{- range .Updated}}
+        ✅ {{.Name}} ({{.ImageName}})
+              {{- end -}}
+              {{- range .Failed}}
+        ❌ {{.Name}} ({{.ImageName}}): {{.Error}}
+              {{- end -}}
+            {{- end -}}
+          {{- end -}}
+        {{- else -}}
+          {{range .Entries -}}{{.Message}}{{"\n"}}{{- end -}}
+        {{- end -}}
     volumes:
       - "/var/run/docker.sock:/var/run/docker.sock"
+
+  diun:
+    container_name: diun
+    restart: unless-stopped
+    image: crazymax/diun:4
+    command: serve
+    environment:
+      TZ: "${TZ:-America/New_York}"
+      LOG_LEVEL: "info"
+      DIUN_WATCH_SCHEDULE: "0 9 * * *"     # daily 9AM local
+      DIUN_WATCH_FIRSTCHECKNOTIF: "false"  # don't notify about tags that already exist
+      DIUN_PROVIDERS_FILE_FILENAME: "/etc/diun/images.yml"
+      DIUN_NOTIF_PUSHOVER_TOKEN: "${PUSHOVER_APP_TOKEN}"
+      DIUN_NOTIF_PUSHOVER_RECIPIENT: "${PUSHOVER_USER_KEY}"
+    volumes:
+      - "./diun/images.yml:/etc/diun/images.yml:ro"
+      - "diun_data:/data"
+
+volumes:
+  diun_data:
 
 networks:
   default:

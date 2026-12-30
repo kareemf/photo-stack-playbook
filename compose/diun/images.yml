@@ -1,0 +1,9 @@
+# Diun file provider: images to watch for NEW TAGS (notify-only, never updates anything).
+# Only new major releases (vN.0.0) of Immich trigger a push; patch/minor updates within the
+# pinned major are applied automatically by Watchtower.
+- name: ghcr.io/immich-app/immich-server:v4
+  watch_repo: true
+  sort_tags: semver
+  max_tags: 5
+  include_tags:
+    - ^v\d+\.0\.0$

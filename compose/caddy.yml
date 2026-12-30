@@ -2,7 +2,7 @@ name: photostack
 
 services:
   caddy:
-    image: caddy:latest
+    image: caddy:2
     container_name: ${CADDY_CONTAINER_NAME:-caddy}
     restart: unless-stopped
     ports:
