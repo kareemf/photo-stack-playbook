@@ -16,7 +16,7 @@ Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 - Host: UGREEN DXP4800 Plus (UGOS, Debian 12 base), Docker 26.1 (API 1.45). Working copy at `/volume2/scratch/photo-stack-playbook`
 - **Immich**: server v2.7.5 (`IMMICH_VERSION=v2`); latest is v4.0.1. Phone app is already on v4.0.1 (session table) — client/server major-version mismatch is the likely sync breaker
 - **Watchtower**: running daily, `notify=no`, `Updated=0`. It *was* working — the `v2` tag simply hasn't changed in ~8 months (v2 line ended; v3 released July 2026). Image is `containrrr/watchtower` (archived Dec 2025)
-- **Tailscale container**: `tailscale_tailscale-1`, `tailscale/tailscale:latest`, **2,550 restarts, logged out**. Created 2026-11-13 08:00 UTC = Watchtower's run time → Watchtower recreated it and it lost its auth state. Not managed by this repo (no compose labels). Explains why Tailscale access is down
+- **Tailscale container**: `tailscale_tailscale-1`, `tailscale/tailscale:latest`, **restart-looping, logged out**. Created via UGOS Docker UI (not this repo). State *is* persisted (`/volume1/tailscale` → `/TS_STATE_DIR`). Root cause: **node key expired** (Tailscale default ~180-day key expiry) and the baked-in `TS_AUTHKEY` is stale, so it can't re-auth → exits → `restart=always` loop. (Initial hypothesis that Watchtower wiped its state was wrong: Watchtower did recreate it 2026-11-13, but state survived.) Explains why Tailscale access is down
 - **PhotoPrism**: exited 2026-08-28; its MariaDB exited 2026-12-24
 - **Postgres**: already on VectorChord 0.4.3 (`vchord`), no `vectors` extension in use → v3's pgvecto.rs removal is not a blocker
 - **Public surface**: `photos.<your-domain>` serves the Immich login page to anyone; `/api/server/version` discloses the version unauthenticated; password login is the only auth
@@ -71,9 +71,10 @@ Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 - [ ] Delete `14.bak` once stable
 
 ### Phase 3 — Tailscale
-- [ ] Determine origin of the Tailscale container (UGOS app vs manual `docker run`) and whether UGOS has a native Tailscale package instead
-- [ ] Bring it into this repo as `compose/tailscale.yml` with a persisted state volume so updates don't log it out
-- [ ] Re-authenticate; disable key expiry for the NAS node; verify `https://<node>.ts.net` access
+- [x] Origin: UGOS Docker UI container; no native tailscale on host; state persisted; cause = expired node key + stale auth key
+- [ ] Bring it into this repo as `compose/tailscale.yml` (reuse `/volume1/tailscale` state dir; consider moving state to `/volume2`), `TS_AUTHKEY` from `.env`
+- [ ] Re-authenticate (new auth key from admin console); **disable key expiry** for the NAS node; verify `https://<node>.ts.net` access
+- [ ] Alerting (Phase 5) should cover "Tailscale container restarting/logged out"
 
 ### Phase 4 — Updates (Watchtower replacement + major-version notices)
 - [ ] Switch to maintained `nicholas-fedor/watchtower` fork, notifications → alert channel
@@ -96,8 +97,10 @@ Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 - [ ] Clean up stale images (`alpine`, `hello-world`, dangling)
 
 ### Phase 7 — PhotoPrism retirement
-- [ ] Final MariaDB dump of PhotoPrism DB to NAS backups (keep sidecars/YAML; originals untouched)
-- [ ] Remove `photoprism`/`photoprism_db` containers + images; drop `compose/photoprism.yml`, Makefile targets, Caddy/tunnel routes for the prism host
+- [x] Final archive → `/volume1/photos/backups/photoprism-final-2026-12-30/` (PP's own last DB dump 2026-08-27 + albums/config/users, and 9,554 sidecar YAMLs). Generated JPEG sidecars (42 GB) and cache (7 GB) not archived (regenerable)
+- [x] Removed containers + images (3.6 GB reclaimed); dropped `compose/photoprism.yml`, Makefile targets, PP vars in `.env.example`
+- [ ] Caddy + Cloudflare routes for the prism host and `PHOTOPRISM_*` Caddy vars: do with Phase 9 (avoids restarting the proxy mid-sync)
+- [ ] After user confirms: delete `/volume2/scratch/photoprism/storage` (50 GB) and docker volume `photostack_database`
 - [ ] Keep PhotoPrism README content in git history only; note retirement in README
 
 ### Phase 8 — Docs
@@ -116,7 +119,8 @@ Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 - v4 origin check may break web UI/websockets behind proxies; mitigation: correct forwarded headers in Caddy
 - Cloudflare Access breaks the mobile app's direct use of the public URL unless service-token headers or Tailscale are used
 - Self-hosted monitoring can't report its own host being down → external heartbeat required
-- Watchtower recreating containers without persisted state (Tailscale lesson) — anything stateful must have volumes before auto-update is allowed
+- Anything stateful must have volumes before auto-update is allowed (Tailscale did; its outage was key expiry, not Watchtower)
+- Silent credential expiry (Tailscale node keys, Cloudflare tokens) is a failure class: disable expiry where appropriate and alert on login state
 
 ## Out of scope
 
