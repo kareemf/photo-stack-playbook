@@ -74,7 +74,9 @@ Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 
 ### Phase 3 — Tailscale
 - [x] Origin: UGOS Docker UI container; no native tailscale on host; state persisted; cause = expired node key + stale auth key
-- [ ] Bring it into this repo as `compose/tailscale.yml` (reuse `/volume1/tailscale` state dir; consider moving state to `/volume2`), `TS_AUTHKEY` from `.env`
+- [x] `compose/tailscale.yml` written: reuses `/volume1/tailscale` state (keeps node identity `nas.tail349f91.ts.net`), `TS_AUTH_ONCE`, health check; validated on NAS
+- [ ] User: create one-off, pre-approved auth key → add `TS_AUTHKEY` to NAS `.env` (`read -rs "K?…"` method)
+- [ ] Cut over: `docker rm -f tailscale_tailscale-1 && make tailscale up` (remove the UGOS-created container first, or two tailscaleds share one state dir)
 - [ ] Re-authenticate (new auth key from admin console); **disable key expiry** for the NAS node; verify `https://<node>.ts.net` access
 - [ ] Alerting (Phase 5) should cover "Tailscale container restarting/logged out"
 
@@ -137,6 +139,7 @@ Queued changes:
 - [ ] Caddy: `caddy:latest` → `caddy:2` (brief proxy blip)
 - [ ] All compose files share project name `photostack` (watchtower.yml was `watchtower`; with multiple `-f` files the last `name:` wins, so `make all` would have conflicted)
 - [ ] Monitoring stack first start (heartbeat + Uptime Kuma)
+- ⚠️ `make all up` includes `tailscale`: do the Phase 3 cut-over (remove `tailscale_tailscale-1`) first
 
 ## Technical considerations & risks
 

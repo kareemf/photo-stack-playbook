@@ -12,14 +12,14 @@ services:
   tailscale:
     container_name: tailscale
     image: tailscale/tailscale:latest
-    hostname: "${TS_HOSTNAME:-dxp4800plus-f4f0}"
+    hostname: "${TS_HOSTNAME:-nas}"
     restart: unless-stopped
     network_mode: host          # NAS services reachable at the node's tailnet IP / MagicDNS name
     environment:
       TS_AUTHKEY: "${TS_AUTHKEY:-}"
       TS_AUTH_ONCE: "true"
       TS_STATE_DIR: /var/lib/tailscale
-      TS_HOSTNAME: "${TS_HOSTNAME:-dxp4800plus-f4f0}"
+      TS_HOSTNAME: "${TS_HOSTNAME:-nas}"
       # Userspace networking (no /dev/net/tun needed), same as the previous UGOS container
       TS_USERSPACE: "true"
       TS_ENABLE_HEALTH_CHECK: "true"
