@@ -1,0 +1,35 @@
+# Tailscale (private remote access to the NAS)
+# Replaces the container created in the UGOS Docker UI (tailscale_tailscale-1).
+#
+# Lessons from Dec 2026 outage: the node's key expired (Tailscale default ~180 days), the baked-in
+# one-time auth key was stale, and the container restart-looped for months unnoticed.
+# - After first login: Tailscale admin console → Machines → this NAS → "Disable key expiry".
+# - TS_AUTH_ONCE: only use TS_AUTHKEY when not already logged in (the state dir holds the identity).
+# - Uptime Kuma alerts if this container is unhealthy/restarting.
+name: photostack
+
+services:
+  tailscale:
+    container_name: tailscale
+    image: tailscale/tailscale:latest
+    hostname: "${TS_HOSTNAME:-dxp4800plus-f4f0}"
+    restart: unless-stopped
+    network_mode: host          # NAS services reachable at the node's tailnet IP / MagicDNS name
+    environment:
+      TS_AUTHKEY: "${TS_AUTHKEY:-}"
+      TS_AUTH_ONCE: "true"
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_HOSTNAME: "${TS_HOSTNAME:-dxp4800plus-f4f0}"
+      # Userspace networking (no /dev/net/tun needed), same as the previous UGOS container
+      TS_USERSPACE: "true"
+      TS_ENABLE_HEALTH_CHECK: "true"
+      TS_LOCAL_ADDR_PORT: "127.0.0.1:9002"
+    volumes:
+      # Reuse the existing state so the node keeps its identity (name + tailnet IP)
+      - "${TS_STATE_LOCATION:-/volume1/tailscale}:/var/lib/tailscale"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9002/healthz"]
+      interval: 1m
+      timeout: 10s
+      retries: 3
+      start_period: 30s

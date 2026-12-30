@@ -1,7 +1,7 @@
-.PHONY: up down pull logs immich all caddy cloudflare watchtower monitoring follow
+.PHONY: up down pull logs immich all caddy cloudflare watchtower monitoring tailscale follow
 
 STACK ?= all
-STACK_TARGETS := immich all caddy cloudflare watchtower monitoring
+STACK_TARGETS := immich all caddy cloudflare watchtower monitoring tailscale
 
 FIRST_GOAL := $(firstword $(MAKECMDGOALS))
 
@@ -18,7 +18,8 @@ COMPOSE_FILES_caddy := $(COMPOSE_DIR)/caddy.yml
 COMPOSE_FILES_cloudflare := $(COMPOSE_DIR)/cloudflare.yml
 COMPOSE_FILES_watchtower := $(COMPOSE_DIR)/watchtower.yml
 COMPOSE_FILES_monitoring := $(COMPOSE_DIR)/monitoring.yml
-COMPOSE_FILES_all := $(COMPOSE_FILES_immich) $(COMPOSE_FILES_caddy) $(COMPOSE_FILES_cloudflare) $(COMPOSE_FILES_watchtower) $(COMPOSE_FILES_monitoring)
+COMPOSE_FILES_tailscale := $(COMPOSE_DIR)/tailscale.yml
+COMPOSE_FILES_all := $(COMPOSE_FILES_immich) $(COMPOSE_FILES_caddy) $(COMPOSE_FILES_cloudflare) $(COMPOSE_FILES_watchtower) $(COMPOSE_FILES_monitoring) $(COMPOSE_FILES_tailscale)
 
 COMPOSE_FILES = $(COMPOSE_FILES_$(STACK))
 
@@ -47,7 +48,7 @@ logs:
 	@echo "Tailing logs for $(STACK) stack..."
 	@$(call compose_with,$(COMPOSE_FILES)) logs --tail=$(TAIL) $(FOLLOW)
 
-immich all caddy cloudflare watchtower monitoring:
+immich all caddy cloudflare watchtower monitoring tailscale:
 	@true
 
 follow:
