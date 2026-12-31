@@ -94,11 +94,12 @@ Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 - [x] Healthchecks.io (free): `nas` (10m/30m, pinged every 10m) + `immich-backup` (1d/3h); heartbeat container live since 2026-12-30 15:05 EST, both pings succeeding
 - [x] Pushover integration subscribed + attached to both checks (user)
 - [ ] UGOS native notifications: disk/SMART, RAID, system updates. UGOS has no readable version file (it only logs `OS_VERSION=` to syslog during updates), so a DIY update-available alert isn't worth building; rely on the UGOS update policy plus Kuma/Healthchecks for reboots
+- [x] Kuma's Pushover device field was `nas` (limits delivery to a device with that name); cleared by user 2026-12-30. Suggested: priority High + Default enabled
 - [ ] Fire a test alert of each type
 
 ### Phase 6 — NAS hardening
 - [x] UGOS updated 2026-12-30 (Docker came back on its own; Kuma alerted via Pushover). - [ ] Set UGOS update policy; enable automatic security updates if available
-- [ ] Check the `/volume1` NVMe cache mode in UGOS (Storage). If read-write, switch to read-only cache (or add a 2nd NVMe as a mirror). Photos are the source of truth
+- [x] `/volume1` NVMe cache mode is `writethrough` (smq policy): every write reaches the RAID before it's acknowledged, so losing the NVMe costs no data
 - [ ] Accept or mitigate `/volume2` single-NVMe risk (DB dumps exist; consider 2nd NVMe mirror later)
 - [x] Audit (read-only): root login off; 2 authorized keys; `reem` in docker group (root-equivalent); LAN listeners inventoried
 - [x] SSH auth methods probed: server offers `publickey,password` → password auth is ON
@@ -115,7 +116,7 @@ Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 - [x] Final archive → `/volume1/photos/backups/photoprism-final-2026-12-30/` (PP's own last DB dump 2026-08-27 + albums/config/users, and 9,554 sidecar YAMLs). Generated JPEG sidecars (42 GB) and cache (7 GB) not archived (regenerable)
 - [x] Removed containers + images (3.6 GB reclaimed); dropped `compose/photoprism.yml`, Makefile targets, PP vars in `.env.example`
 - [ ] Caddy + Cloudflare routes for the prism host and `PHOTOPRISM_*` Caddy vars: do with Phase 9 (avoids restarting the proxy mid-sync)
-- [ ] After user confirms: delete `/volume2/scratch/photoprism/storage` (50 GB) and docker volume `photostack_database`
+- [x] Deleted `/volume2/scratch/photoprism` (50 GB) and docker volume `photostack_database` (user approved 2026-12-30; archive kept in `/volume1/photos/backups/photoprism-final-2026-12-30/`)
 - [ ] Keep PhotoPrism README content in git history only; note retirement in README
 
 ### Phase 8 — Docs
