@@ -126,7 +126,7 @@ Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 - [ ] Put `photos.<your-domain>` behind Cloudflare Access (free; email one-time PIN; allow-list your emails)
 - [ ] Serve public share links from a separate public host (e.g. `share.<your-domain>`) via `immich-public-proxy`, which only exposes shared content and never the login/API; set Immich's "External domain" for share links
 - [ ] Phone app access: Tailscale when off-LAN, or Immich mobile custom headers with a Cloudflare Access service token
-- [ ] Defense in depth: Cloudflare WAF rate limit on `/api/auth/login`; verify no direct port exposure on router
+- [ ] Defense in depth: Cloudflare WAF rate limit on `/api/auth/login` (router: no port forwards, UPnP off — confirmed 2026-12-30)
 - [ ] Review existing share links (expiry, passwords)
 
 ## Pending recreate (apply after next NAS update/reboot)
@@ -147,7 +147,7 @@ Queued changes:
 - [ ] Immich: Watchtower opt-out labels on `immich_postgres` / `immich_redis` (brief Immich restart, so do it when the phone isn't mid-upload)
 - [ ] Caddy: `caddy:latest` → `caddy:2` (brief proxy blip)
 - [ ] All compose files share project name `photostack` (watchtower.yml was `watchtower`; with multiple `-f` files the last `name:` wins, so `make all` would have conflicted)
-- [ ] Monitoring stack first start (heartbeat + Uptime Kuma)
+- [x] Monitoring stack first start (heartbeat + Uptime Kuma): done 2026-12-30
 - ⚠️ `make all up` includes `tailscale`: do the Phase 3 cut-over (remove `tailscale_tailscale-1`) first
 
 ## Technical considerations & risks
