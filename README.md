@@ -154,20 +154,28 @@ mkdir -p /volume1/photos/{originals,uploads/from-immich,backups/immich}
 
 ### Persistent Mount of NAS on Mac
 
-Use the helper script to mount your NAS over **NFSv3**. Populate `.env` with `NAS_HOST`, `NAS_NFS_EXPORT` (e.g. `/volume1/photos`), and optionally tweak `NAS_MOUNT_POINT` / `NFS_MOUNT_OPTIONS`:
+Mount the NAS's photos folder on a Mac (e.g. to copy camera footage into `originals/`). The NAS shares it over **NFS only; SMB is turned off**, so Finder's `smb://` won't connect.
 
-The script will prompt for sudo because macOS requires elevated privileges for NFS mounts. Make sure `NAS_MOUNT_POINT` exists and is writable by your user (create it manually if you stick with `/Volumes/Photos`, or set it under your home folder). To prepare the default path once:
-
-```bash
-sudo mkdir -p /Volumes/Photos
-sudo chown "$USER":staff /Volumes/Photos
-```
+Use the helper script. Set `NAS_HOST` (the NAS's `.local` hostname), `NAS_NFS_EXPORT` (`/volume1/photos`) and optionally `NAS_MOUNT_POINT` in `.env`:
 
 ```bash
-chmod +x scripts/setup_nas_mount.sh
 ./scripts/setup_nas_mount.sh --dry-run   # preview actions
-./scripts/setup_nas_mount.sh             # mounts via sudo mount -t nfs …
+./scripts/setup_nas_mount.sh             # asks for sudo, then: mount -t nfs -o vers=3,inet,resvport,rw,hard,tcp …
 ```
+
+Equivalent one-off command:
+
+```bash
+mkdir -p ~/NAS/photos
+sudo mount -t nfs -o vers=3,inet,resvport,rw,hard,tcp <nas-host>.local:/volume1/photos ~/NAS/photos
+```
+
+- **Mount point:** the default is `~/NAS/photos`. It's under your home folder, so creating it needs no sudo and it survives reboots. `/Volumes/...` would need `sudo mkdir` and can be cleaned out by macOS.
+- **Why `inet`:** the NAS's NFS rule (UGOS → File Services → NFS) allows this Mac **by hostname**. A `.local` name makes macOS try IPv6 first, and the NAS can't match the IPv6 address to the hostname, so its log shows `refused mount request … unmatched host`. `inet` forces IPv4, so the hostname keeps working without hard-coding IPs.
+- **Why `resvport`:** the NAS's NFS share only accepts connections from privileged (reserved) client ports.
+- **Finder's `nfs://` doesn't work** with this NAS, even with these options set in `/etc/nfs.conf`. Use the script or the command above, then drag `~/NAS/photos` into Finder's sidebar.
+- **To diagnose a failed mount,** read the NAS's view: `ssh <nas> 'grep rpc.mountd /var/log/syslog | tail'`. "authenticated" means the NAS accepted the request; "refused … unmatched host" or "not exported" says why it didn't.
+- **Before running `--autofs`,** remove any old map with a stale IP or credentials in `/etc/auto_master.d/` and `/etc/auto_*`. Old SMB-era maps stored the NAS password in plain text.
 
 Re-run the script after reboots to remount manually. Unmount with `sudo umount "$NAS_MOUNT_POINT"`.
 
@@ -201,7 +209,7 @@ mount | grep nfs
 
 You should see something like
 
-> {NAS_ADDR}:/volume1/photos on /Volumes/Photos (nfs)
+> <nas-host>.local:/volume1/photos on /Users/<you>/NAS/photos (nfs, …)
 
 
 If you change `NAS_MOUNT_POINT`, remember to update any Docker bind mounts (see the files in `compose/`) so they point to the same path.

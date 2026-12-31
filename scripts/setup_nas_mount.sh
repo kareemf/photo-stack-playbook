@@ -54,8 +54,13 @@ for var in NAS_HOST NAS_NFS_EXPORT; do
   fi
 done
 
-MOUNT_POINT="${NAS_MOUNT_POINT:-/Volumes/Photos}"
-NFS_OPTIONS="${NFS_MOUNT_OPTIONS:-vers=3,resvport,rw,hard,intr,tcp}"
+# Default mount point lives under $HOME: no sudo needed to create it, and it survives reboots
+# (macOS may clean out empty folders in /Volumes).
+MOUNT_POINT="${NAS_MOUNT_POINT:-$HOME/NAS/photos}"
+# inet: IPv4 only. With a .local hostname, macOS otherwise tries IPv6 first, and the NAS's NFS rule
+#       (which matches this Mac by hostname) refuses the IPv6 address as "unmatched host".
+# resvport: the NAS's NFS export requires a reserved (privileged) client port.
+NFS_OPTIONS="${NFS_MOUNT_OPTIONS:-vers=3,inet,resvport,rw,hard,tcp}"
 NFS_TARGET="${NAS_HOST}:${NAS_NFS_EXPORT}"
 
 if [ "$DRY_RUN" -eq 1 ]; then
