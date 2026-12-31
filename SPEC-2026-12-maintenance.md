@@ -32,7 +32,7 @@ Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 - [ ] Immich UI/API not reachable by the public without passing Cloudflare Access; existing public share links still work for non-account holders
 - [x] Tailscale private access works again and survives container updates/reboots (repo-managed container, key expiry disabled, survived the UGOS update reboot)
 - [x] Alerts (push to phone) for: service down, NAS unreachable, update applied/failed, new major version available, backup missing. Each alert type verified by a deliberate test (Kuma, Healthchecks nas + backup, Diun test, Watchtower startup; each sender has its own Pushover app)
-- [ ] Repo on NAS matches `main`; README documents the new runbooks
+- [x] Repo on NAS matches `main`; README documents the new runbooks (merged 2026-12-30; NAS working copy on `main`)
 
 ## Scope & constraints
 
