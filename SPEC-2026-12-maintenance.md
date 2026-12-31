@@ -66,11 +66,11 @@ Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 - [ ] Turn the app's troubleshooting log level back down when done
 - [ ] Smart search returns results (after v2 ML model download)
 
-### Phase 2b — Postgres 14 → 19 (after v4 has run stably for a few days)
-- [ ] Fresh dump; use the official in-place `ghcr.io/immich-app/postgres:19-vectorchord1.5.0-upgrade` image (keeps `14.bak` inside `DB_DATA_LOCATION` for rollback), then switch to `19-vectorchord1.5.0`
-- [ ] Verify extensions (vchord/vector), counts vs baseline, smart search; rebuild vector indexes if needed
-- [ ] Rollback path (per guide): stop, delete `19` folder, move `14.bak` contents back, PG14 image; plus the pg_dumpall
-- [ ] Delete `14.bak` once stable
+### Phase 2b — Postgres 14 → 19 (done 2026-12-30, same day as v4 at user's request)
+- [x] Fresh dump (`manual-pre-pg19-20261230T212703-v4-pg14.sql.gz`, 97M) + cold data-dir tarball (`pg14-datadir-cold-20261230T212810.tgz`, 231M); used the official in-place `ghcr.io/immich-app/postgres:19-vectorchord1.5.0-upgrade` image (keeps `14.bak` inside `DB_DATA_LOCATION` for rollback), then switch to `19-vectorchord1.5.0`
+- [x] PG 19.0, vchord 1.5.0, vector 0.8.1; clip/face indexes rebuilt by Immich; no schema drift; counts identical (27,593 assets, 7 albums, 14,696 faces, 15,980 smart_search). Final image digest-pinned. [ ] User: smart search returns results in the web app
+- [x] Rollback path documented (ops log): stop, delete `19` folder, move `14.bak` contents back, PG14 image (digest in compose comment); or restore the cold tarball / pg_dumpall
+- [ ] Delete `14.bak` (and the cold tarball) after a week of stable running and a successful nightly backup on PG19
 
 ### Phase 3 — Tailscale
 - [x] Origin: UGOS Docker UI container; no native tailscale on host; state persisted; cause = expired node key + stale auth key
@@ -95,7 +95,7 @@ Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 - [x] Pushover integration subscribed + attached to both checks (user)
 - [ ] UGOS native notifications: disk/SMART, RAID, system updates. UGOS has no readable version file (it only logs `OS_VERSION=` to syslog during updates), so a DIY update-available alert isn't worth building; rely on the UGOS update policy plus Kuma/Healthchecks for reboots
 - [x] Kuma's Pushover device field was `nas` (limits delivery to a device with that name); cleared by user 2026-12-30. Suggested: priority High + Default enabled
-- [ ] Fire a test alert of each type
+- [x] Test alerts fired 2026-12-30: Diun test, Watchtower startup message, Healthchecks down→up for both checks (user confirmed), Uptime Kuma down events during the PG19 upgrade
 
 ### Phase 6 — NAS hardening
 - [x] UGOS updated 2026-12-30 (Docker came back on its own; Kuma alerted via Pushover). - [ ] Set UGOS update policy; enable automatic security updates if available
