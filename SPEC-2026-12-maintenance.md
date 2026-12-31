@@ -28,7 +28,7 @@ Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 
 - [ ] Phone app backs up new photos to Immich; a test photo appears within minutes
 - [x] Immich on v4.0.1 (pinned to `v4` major), DB on supported Postgres/VectorChord, no data loss (asset counts match pre-upgrade): PG 19.0 + vchord 1.5.0, counts identical
-- [ ] All containers on current images; no restart loops; NAS on latest UGOS
+- [x] All containers on current images; no restart loops; NAS on latest UGOS (2026-12-30: 0 restarts across 11 containers; Watchtower monitor-only run found no newer images; UGOS updated per user)
 - [ ] Immich UI/API not reachable by the public without passing Cloudflare Access; existing public share links still work for non-account holders
 - [x] Tailscale private access works again and survives container updates/reboots (repo-managed container, key expiry disabled, survived the UGOS update reboot)
 - [x] Alerts (push to phone) for: service down, NAS unreachable, update applied/failed, new major version available, backup missing. Each alert type verified by a deliberate test (Kuma, Healthchecks nas + backup, Diun test, Watchtower startup; each sender has its own Pushover app)
@@ -63,14 +63,14 @@ Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 - [x] Version + counts verified
 - [x] Phone sync restored 2026-12-30 13:27 after app-side local DB reset + album reselection (see ops log). Backlog: 12,581 selected items draining
 - [x] Backlog complete (Remainder 0; 27,593 assets = baseline + 4,165). [ ] User: review 501 duplicate groups (Utilities → Review duplicates), after any Free Up Space run
-- [ ] Turn the app's troubleshooting log level back down when done
-- [ ] Smart search returns results (after v2 ML model download)
+- [x] Turn the app's troubleshooting log level back down when done (user)
+- [x] Smart search returns results (user, on PG19)
 
 ### Phase 2b — Postgres 14 → 19 (done 2026-12-30, same day as v4 at user's request)
 - [x] Fresh dump (`manual-pre-pg19-20261230T212703-v4-pg14.sql.gz`, 97M) + cold data-dir tarball (`pg14-datadir-cold-20261230T212810.tgz`, 231M); used the official in-place `ghcr.io/immich-app/postgres:19-vectorchord1.5.0-upgrade` image (keeps `14.bak` inside `DB_DATA_LOCATION` for rollback), then switch to `19-vectorchord1.5.0`
 - [x] PG 19.0, vchord 1.5.0, vector 0.8.1; clip/face indexes rebuilt by Immich; no schema drift; counts identical (27,593 assets, 7 albums, 14,696 faces, 15,980 smart_search). Final image digest-pinned. [ ] User: smart search returns results in the web app
 - [x] Rollback path documented (ops log): stop, delete `19` folder, move `14.bak` contents back, PG14 image (digest in compose comment); or restore the cold tarball / pg_dumpall
-- [ ] Delete `14.bak` (and the cold tarball) after a week of stable running and a successful nightly backup on PG19
+- [ ] Delete `14.bak` (and the cold tarball, and image `ghcr.io/immich-app/postgres:14-rollback-keep`) after a week of stable running and a successful nightly backup on PG19 (~2027-01-06)
 
 ### Phase 3 — Tailscale
 - [x] Origin: UGOS Docker UI container; no native tailscale on host; state persisted; cause = expired node key + stale auth key
@@ -108,7 +108,7 @@ Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 - [x] Router: no port forwards, UPnP off (user confirmed 2026-12-30). Public access is only via the outbound Cloudflare Tunnel
 - [x] UGREENlink: never enabled (user); no relay processes, and all outbound TCP is Tailscale (DERP/control). Tailscale covers remote admin
 - [ ] UGOS admin 2FA
-- [ ] Clean up stale images (`alpine`, `hello-world`, dangling)
+- [x] Clean up stale images: removed alpine, hello-world, Immich v2/v3 server+ML, PG19 `-upgrade`, `caddy:latest` tag (~6 GB). PG14 image kept as `postgres:14-rollback-keep` until `14.bak` is deleted
 - [x] Removed the Mac-era `backup_photo_dbs.sh` and `setup_backup_launch_agent.sh`; README backup section rewritten around Immich's built-in backup (2026-12-30)
 - [x] Uptime Kuma: Tailscale monitor now targets `tailscale` (user)
 
