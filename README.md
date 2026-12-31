@@ -273,7 +273,7 @@ Pushing updates files only. Apply with `make <stack> up`, which recreates only c
 
 #### Updates, Monitoring & Alerts
 
-All alerts go to **Pushover** (`PUSHOVER_USER_KEY`, `PUSHOVER_APP_TOKEN` in `.env`).
+All alerts go to **Pushover**, one Pushover application per sender so each shows its own name and icon: `nas-watchtower` and `nas-diun` (`PUSHOVER_TOKEN_WATCHTOWER`, `PUSHOVER_TOKEN_DIUN` in `.env`, plus `PUSHOVER_USER_KEY`), `nas-uptime-kuma` (token set in Kuma's UI), and Healthchecks.io (its own integration).
 
 **Updates** (`make watchtower up`, `compose/watchtower.yml`)
 - **Watchtower** ([nicholas-fedor fork](https://github.com/nicholas-fedor/watchtower); the original containrrr image is archived) runs nightly at 3AM. It applies whatever each container's **pinned tag** points to: `immich-*:v4` → latest v4.x.y, never v5; `caddy:2` → 2.x. It pushes only when something was updated or failed.
