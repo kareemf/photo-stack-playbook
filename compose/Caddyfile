@@ -1,0 +1,49 @@
+# Landing domain (optional informational responses)
+http://{$PUBLIC_DOMAIN} {
+	encode gzip zstd
+
+	handle_path /healthz {
+		respond "ok" 200
+	}
+
+	handle {
+		respond `
+		https://{$PHOTOPRISM_PUBLIC_DOMAIN}/
+		https://{$IMMICH_PUBLIC_DOMAIN}/
+		` 200
+	}
+}
+
+# PhotoPrism public entrypoint (dedicated subdomain)
+http://{$PHOTOPRISM_PUBLIC_DOMAIN} {
+	encode gzip zstd
+
+	reverse_proxy {env.PHOTOPRISM_UPSTREAM} {
+		header_up Host {http.request.host}
+		header_up X-Forwarded-Host {http.request.host}
+		header_up X-Forwarded-Proto https
+	}
+}
+
+# Immich public entrypoint (still requires own host)
+http://{$IMMICH_PUBLIC_DOMAIN} {
+	encode gzip zstd
+
+	reverse_proxy {env.IMMICH_UPSTREAM} {
+		header_up Host {http.request.host}
+		header_up X-Forwarded-Host {http.request.host}
+		header_up X-Forwarded-Proto https
+	}
+}
+
+# Tailscale entrypoint using MagicDNS + certs
+# {$TS_NODE} {
+# 	tls /etc/certs/{$TS_NODE}.crt /etc/certs/{$TS_NODE}.key
+# 	encode gzip zstd
+# 
+# 	reverse_proxy {env.IMMICH_UPSTREAM} {
+# 		header_up Host {http.request.host}
+# 		header_up X-Forwarded-Host {http.request.host}
+# 		header_up X-Forwarded-Proto {http.request.scheme}
+# 	}
+# }

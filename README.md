@@ -417,8 +417,11 @@ To restore, follow [Immich's backup and restore guide](https://docs.immich.app/a
 
 ### What the database backups don't cover
 - **Photo and video originals:** on the RAID array only. RAID survives up to two failed drives, but not deletion, theft, fire or the NAS itself failing. Off-site backup is out of scope for now. That matters more once Free Up Space removes items from iCloud.
-- **`.env` (secrets):** not in git. Keep a copy next to the manual dumps (`env-backup-<date>.env`) whenever it changes.
-- **Uptime Kuma data, Immich cache, repo working copy:** on `/volume2`, a single NVMe drive. Everything there can be rebuilt (Kuma's monitors are listed in this README).
+- **`.env` (secrets):** not in git, and it lives on `/volume2`. Save a copy to `/volume1/photos/backups/config/` after every change; the command is in the runbook below.
+- **Everything else on `/volume2`** (a single NVMe drive, no redundancy): the repo working copy, the Postgres data folder, Immich's cache, Uptime Kuma's data and the live Caddyfile. All of it can be rebuilt in a few hours without losing data.
+
+### If the `/volume2` NVMe fails
+Follow **[RUNBOOK-rebuild-volume2.md](RUNBOOK-rebuild-volume2.md)**. It covers what survives, what to keep up to date beforehand, and step-by-step rebuild and database restore (the restore was tested against Postgres 19).
 
 > The old Mac-era scripts (`backup_photo_dbs.sh`, `setup_backup_launch_agent.sh`) were removed in Dec 2026. They are still in git history. If the old Docker host still has the `com.user.photo-backup-dbs` launch agent, remove it with `launchctl unload ~/Library/LaunchAgents/com.user.photo-backup-dbs.plist && rm ~/Library/LaunchAgents/com.user.photo-backup-dbs.plist`.
 

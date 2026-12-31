@@ -1,0 +1,109 @@
+# Runbook: rebuilding after the `/volume2` NVMe fails
+
+`/volume2` is a single NVMe drive with no redundancy. The design goal is that losing it costs **a few hours of rebuilding, not data**. This runbook is how. Expect 1–2 hours.
+
+Run everything on the NAS over SSH unless a step says otherwise. For the exact commands and output from when this stack was set up, see `OPS-LOG-2026-12.md`.
+
+## What survives and what's lost
+
+**Survives** (on the RAID array, `/volume1`):
+- Photo originals (`/volume1/photos/originals`) and Immich uploads (`/volume1/photos/uploads/from-immich`)
+- Immich's nightly database dumps (`/volume1/photos/uploads/from-immich/backups/immich-db-backup-*.sql.gz`)
+- Manual dumps (`/volume1/photos/backups/immich/`)
+- `.env` copies (`/volume1/photos/backups/config/env-*.env`)
+- Docker's images and named volumes (`/volume1/@docker`), including Caddy's data
+- Tailscale's state (`/volume1/tailscale`), so the NAS keeps its tailnet name and IP
+
+**Lost** (on `/volume2`):
+- The repo working copy (`/volume2/scratch/photo-stack-playbook`), including `.env`
+- The Postgres data folder (`/volume2/scratch/immich/postgres`)
+- Immich's cache (`/volume2/scratch/immich/cache`): regenerates on its own
+- Uptime Kuma's data (`/volume2/scratch/uptime-kuma`): monitors must be recreated
+- The live Caddyfile (`/volume2/scratch/caddy/Caddyfile`): a copy is in git as `compose/Caddyfile`
+
+## Keep this runbook working
+
+These must be true **before** the drive fails:
+- **After every `.env` change**, save a copy to the RAID array:
+  ```sh
+  cd /volume2/scratch/photo-stack-playbook
+  d=/volume1/photos/backups/config; mkdir -p "$d" && chmod 700 "$d"
+  cp .env "$d/env-$(date +%Y%m%d-%H%M%S).env" && chmod 600 "$d"/env-*.env
+  ```
+- **After every Caddyfile change**, commit the live file to the repo as `compose/Caddyfile`.
+- **Watch the Healthchecks.io `immich-backup` check.** It alerts if no fresh nightly dump exists, which is the dump step 6 depends on.
+
+## Steps
+
+### 1. Replace the drive
+In UGOS → Storage, create a storage pool and volume on the new NVMe, plus a shared folder named `scratch`.
+If the new volume isn't `/volume2`, update every `/volume2/...` path in `.env` in step 3.
+
+### 2. Restore the repo
+The repo is public, so no GitHub key is needed:
+```sh
+git clone https://github.com/<you>/photo-stack-playbook.git /volume2/scratch/photo-stack-playbook
+cd /volume2/scratch/photo-stack-playbook
+git config receive.denyCurrentBranch updateInstead   # lets the laptop `git push nas <branch>`
+git config core.fileMode false                      # ignore permission-bit noise on the NAS shares
+ln -s ../.env compose/.env
+```
+
+### 3. Restore `.env`
+```sh
+cp "$(ls -t /volume1/photos/backups/config/env-*.env | head -1)" .env && chmod 600 .env
+```
+If the copy is missing or stale, rebuild it from `.env.example`. Each provider can re-issue its secret:
+- Cloudflare tunnel token: Cloudflare Zero Trust → Networks → Tunnels
+- Pushover user key and app tokens (`nas-watchtower`, `nas-diun`): pushover.net
+- Healthchecks.io ping URLs: each check's page
+
+**Exception: `DB_PASSWORD` must be the old value**, because the dump in step 6 restores the old password too. If you don't have it, finish step 6, then reset the password to match `.env`:
+```sh
+docker exec immich_postgres psql -U postgres -c "ALTER USER postgres PASSWORD '<DB_PASSWORD from .env>';"
+```
+
+### 4. Recreate folders and the Caddyfile
+```sh
+mkdir -p /volume2/scratch/immich/cache /volume2/scratch/uptime-kuma \
+         /volume2/scratch/caddy/certs /volume2/scratch/.cloudflared
+cp compose/Caddyfile /volume2/scratch/caddy/Caddyfile
+```
+
+### 5. Create the Immich containers, but start only Postgres
+This creates an empty database:
+```sh
+docker compose --env-file .env -f compose/immich.yml create
+docker start immich_postgres && sleep 15
+```
+
+### 6. Restore the newest database dump
+This is the official procedure from [Immich's backup and restore guide](https://docs.immich.app/administration/backup-and-restore); check it for changes first.
+It was tested on 2026-12-30 against Postgres 19 in a throwaway container: it took 24 seconds and every count matched.
+```sh
+f=$(ls -t /volume1/photos/uploads/from-immich/backups/immich-db-backup-*.sql.gz | head -1); echo "$f"
+gunzip --stdout "$f" \
+  | sed "s/SELECT pg_catalog.set_config('search_path', '', false);/SELECT pg_catalog.set_config('search_path', 'public, pg_catalog', true);/g" \
+  | docker exec -i immich_postgres psql --dbname=postgres --username=postgres
+```
+Two errors are expected and harmless: `current user cannot be dropped` and `role "postgres" already exists`.
+
+### 7. Start everything and verify
+```sh
+make all up
+docker exec immich_postgres psql -U postgres -d immich -tAc 'select count(*) from asset where "deletedAt" is null;'
+```
+- **Asset count:** close to the last known count. Anything uploaded after the dump was taken is missing from the database, though the files are still on disk.
+- **Immich's logs:** `docker logs immich_server` shows `No schema drift detected`.
+- **Tailscale:** `tailscale ping nas` from the laptop answers with the same IP as before.
+- **Healthchecks.io:** both checks get pings again within 10 minutes.
+- **Phone:** a new photo reaches Immich.
+
+### 8. Rebuild Uptime Kuma
+Kuma starts empty. Open `http://<nas>:3001` and **claim the admin account immediately**; until you do, anyone on the LAN can.
+Then:
+- Add the Pushover notification: the **nas-uptime-kuma** app token, priority High, "Default enabled" on.
+- Recreate the monitors listed in the README under "Updates, Monitoring & Alerts", each with 2 retries.
+
+### 9. Laptop
+Nothing changes. `git push nas <branch>` keeps working because the NAS path is the same.
