@@ -16,7 +16,7 @@ Run everything on the NAS over SSH unless a step says otherwise. For the exact c
 
 **Lost** (on `/volume2`):
 - The repo working copy (`/volume2/scratch/photo-stack-playbook`), including `.env`
-- The Postgres data folder (`/volume2/scratch/immich/postgres`)
+- The Postgres data folder (`/volume2/@photostack/postgres`, kept outside any UGOS shared folder; see "Why `@photostack`" below)
 - Immich's cache (`/volume2/scratch/immich/cache`): regenerates on its own
 - Uptime Kuma's data (`/volume2/scratch/uptime-kuma`): monitors must be recreated
 - The live Caddyfile (`/volume2/scratch/caddy/Caddyfile`): a copy is in git as `compose/Caddyfile`
@@ -69,6 +69,14 @@ mkdir -p /volume2/scratch/immich/cache /volume2/scratch/uptime-kuma \
          /volume2/scratch/caddy/certs /volume2/scratch/.cloudflared
 cp compose/Caddyfile /volume2/scratch/caddy/Caddyfile
 ```
+The Postgres folder lives at the volume's top level, outside the share. Creating it needs root, which `reem` doesn't have, so create it from a throwaway container:
+```sh
+img=$(docker compose --env-file .env -f compose/immich.yml config --images | grep postgres)
+docker run --rm --network none -u 0 -v /volume2:/v --entrypoint sh "$img" -c '
+  mkdir -p /v/@photostack/postgres && chmod 0711 /v/@photostack &&
+  chown 999:999 /v/@photostack/postgres && chmod 0700 /v/@photostack/postgres'
+```
+`.env` must have `DB_DATA_LOCATION=/volume2/@photostack/postgres`.
 
 ### 5. Create the Immich containers, but start only Postgres
 This creates an empty database:
@@ -107,3 +115,12 @@ Then:
 
 ### 9. Laptop
 Nothing changes. `git push nas <branch>` keeps working because the NAS path is the same.
+
+## Why `@photostack`
+UGOS's File Manager service applies its own default permissions to folders inside a **shared folder** when it finds them without its metadata, for example when someone browses the share. On 2026-12-30 this stripped every permission bit from the Postgres files in `scratch`, and Immich returned 500 errors until they were restored (see the ops log).
+
+Postgres runs as a non-root user (uid 999) and refuses to start unless its files are owner-only, so it's the one container whose data must stay out of shared folders. The other containers run as root, so their data in `scratch` isn't affected.
+
+Folders whose names start with `@` at a volume's top level aren't shared folders. UGOS keeps its own there too (`@docker`, `@appstore`, `@home`, `@tmp`). `@photostack` follows that convention under a name UGOS will never use itself. Synology uses `@appdata` for the same purpose.
+
+**Don't create a shared folder over `@photostack`, and don't put Postgres data back in `scratch`.**

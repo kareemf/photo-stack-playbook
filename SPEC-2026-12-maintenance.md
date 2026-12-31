@@ -53,7 +53,7 @@ Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 ### Phase 1 — Repo reconciliation
 - [x] Commit the `watchtower.yml` change; add `._*` to `.gitignore` (branch `maintenance/2026-12`)
 - [x] NAS working copy on `maintenance/2026-12` (pushed laptop → NAS over SSH; NAS has no GitHub key by design); `core.fileMode=false` on NAS
-- [ ] Decide whether to move the working copy (and Postgres data dir) out of `scratch/`: deferred, revisit during Phase 2b (new PG19 data dir is a natural moment)
+- [x] Postgres data moved out of `scratch/` to `/volume2/@photostack/postgres` (2026-12-30) after UGOS File Manager reset its permissions and took Immich down. Repo, cache, Kuma and Caddyfile stay in `scratch` because their containers run as root
 
 ### Phase 2 — Immich v2.7.5 → v3.x → v4.0.1
 - [x] Read official v3 and v4 migration guides (immich.app/blog/v3-migration, /v4-migration)
@@ -70,7 +70,7 @@ Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 - [x] Fresh dump (`manual-pre-pg19-20261230T212703-v4-pg14.sql.gz`, 97M) + cold data-dir tarball (`pg14-datadir-cold-20261230T212810.tgz`, 231M); used the official in-place `ghcr.io/immich-app/postgres:19-vectorchord1.5.0-upgrade` image (keeps `14.bak` inside `DB_DATA_LOCATION` for rollback), then switch to `19-vectorchord1.5.0`
 - [x] PG 19.0, vchord 1.5.0, vector 0.8.1; clip/face indexes rebuilt by Immich; no schema drift; counts identical (27,593 assets, 7 albums, 14,696 faces, 15,980 smart_search). Final image digest-pinned. Smart search confirmed by user
 - [x] Rollback path documented (ops log): stop, delete `19` folder, move `14.bak` contents back, PG14 image (digest in compose comment); or restore the cold tarball / pg_dumpall
-- [ ] Delete `14.bak` (and the cold tarball, and image `ghcr.io/immich-app/postgres:14-rollback-keep`) after a week of stable running and a successful nightly backup on PG19 (~2027-01-06)
+- [ ] Delete `14.bak` (now `/volume2/@photostack/postgres/14.bak`; and the cold tarball, and image `ghcr.io/immich-app/postgres:14-rollback-keep`) after a week of stable running and a successful nightly backup on PG19 (~2027-01-06)
 
 ### Phase 3 — Tailscale
 - [x] Origin: UGOS Docker UI container; no native tailscale on host; state persisted; cause = expired node key + stale auth key

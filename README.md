@@ -100,11 +100,16 @@ photo-stack/
     ├── immich/
     └── photoprism-final-2026-12-30/
 
-/volume2/scratch/                   # NVMe (fast, single disk)
-├── immich/postgres/                # DB_DATA_LOCATION
-├── immich/cache/                   # IMMICH_CACHE_LOCATION (v4+)
-└── photo-stack-playbook/           # this repo (deploy target)
+/volume2/                           # NVMe (fast, single disk)
+├── @photostack/postgres/           # DB_DATA_LOCATION: NOT in a shared folder (see below)
+└── scratch/                        # UGOS shared folder
+    ├── immich/cache/               # IMMICH_CACHE_LOCATION (v4+)
+    ├── uptime-kuma/                # UPTIME_KUMA_DATA_LOCATION
+    ├── caddy/Caddyfile             # CADDYFILE_TARGET (copy in git: compose/Caddyfile)
+    └── photo-stack-playbook/       # this repo (deploy target)
 ```
+
+> ⚠️ **Keep Postgres data out of UGOS shared folders.** UGOS's File Manager can re-apply its default permissions across a share while you browse it. Postgres runs as a non-root user and needs owner-only files, so this breaks it. It happened on 2026-12-30, causing a 16-minute outage with Immich returning 500 errors. Its data lives in `/volume2/@photostack/postgres` instead. The details are in [RUNBOOK-rebuild-volume2.md](RUNBOOK-rebuild-volume2.md#why-photostack).
 
 ## 🧮 Setup Instructions
 
