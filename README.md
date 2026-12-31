@@ -900,6 +900,25 @@ make caddy down && make caddy up && make caddy logs follow
 - Cons
     - Increased attack surface area (as in, your whole home network) for vulnerabilities and DDOS
 
+### NAS SSH hardening
+
+SSH to the NAS is key-only. UGOS manages its own files in `/etc/ssh/sshd_config.d/` and rewrites them during system updates, so the override lives in a separate file that sshd reads first (for each setting, sshd uses the first value it finds):
+
+```sh
+# on the NAS, in an interactive session (sudo needs a TTY); keep it open until a second login works
+echo 'PasswordAuthentication no' | sudo tee /etc/ssh/sshd_config.d/00-key-only.conf
+sudo sshd -t && sudo systemctl reload ssh
+```
+
+**After every UGOS update**, check it's still in effect. From the laptop:
+
+```sh
+ssh -o BatchMode=yes -o PubkeyAuthentication=no -o PreferredAuthentications=none nobody-probe@<nas-host> true
+# expect: Permission denied (publickey).    If it lists "password", the override is gone: re-add it.
+```
+
+Authorized keys (`ssh-keygen -lf ~/.ssh/authorized_keys` on the NAS) should be only the laptop and the Mac mini. Removing a lost device's line from `~/.ssh/authorized_keys` revokes its access.
+
 ## 🧰 Quick Recovery
 
 | Task                     | Command                                                                                                    |
@@ -912,6 +931,7 @@ make caddy down && make caddy up && make caddy logs follow
 | Immich version           | `curl -s https://<domain>/api/server/version`                                                              |
 | Test an alert            | `docker exec diun diun notif test`                                                                         |
 | Heartbeat dry run        | `docker exec heartbeat sh /scripts/heartbeat.sh once`                                                      |
+| SSH still key-only?      | `ssh -o PubkeyAuthentication=no -o PreferredAuthentications=none nobody-probe@<nas-host> true` → `(publickey)` only |
 
 ## 📚 References
 
