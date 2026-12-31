@@ -380,6 +380,9 @@ Symptoms: the Backup screen says everything is backed up, but timeline thumbnail
 2. Turn on app logging: Settings → Advanced → Troubleshooting on, log level FINEST. Toggle backup, wait, then export the log. `DeviceSyncService | No media changes detected. Skipping sync` with only a handful of upload candidates means the **local index is stale**.
 3. Fix: Settings → Sync Status → **Reset SQLite Database**. This is the app's local DB only; the server and Apple Photos are untouched. Then re-enter the server URL, log in, set up networking (local/external URLs), **re-select backup albums** (the reset clears them, and the screen may show a cached list), and turn backup on.
 4. Keep the app in the foreground on Wi-Fi (local URL) while plugged in. iOS throttles background work.
+5. **Uploads stall every few hundred items** ("Ready" drains to 0 and "Preparing" stops moving; a restart buys another batch): the phone is out of free space. With Optimize iPhone Storage, the app has to download each full-size original from iCloud before it can fingerprint it, and that needs free space. Free up several GB (e.g. offload or delete a large app) and it runs through. For large backlogs, see Free Up Space below.
+
+**Free Up Space** (app Settings) deletes already-backed-up items from the phone. With iCloud Photos on, that **also deletes them from iCloud and every signed-in device**, leaving Immich as the only copy. They sit in Recently Deleted for 30 days (restorable, but still using space), and space comes back only when you empty it. To target videos only, set *Keep on device → Always keep: All photos*. Before emptying Recently Deleted, spot-check that a few of the videos play in full in the Immich web app.
 
 Errors like `Asset not found on device … iCloud` / `PHPhotosErrorDomain 3201` / 0 B files are iCloud originals iOS can't provide (e.g. assets edited in other apps). Fix them in Apple Photos (Revert / Duplicate); they're not a server problem.
 
