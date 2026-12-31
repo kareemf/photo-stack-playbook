@@ -76,15 +76,15 @@ Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 - [x] Origin: UGOS Docker UI container; no native tailscale on host; state persisted; cause = expired node key + stale auth key
 - [x] `compose/tailscale.yml` written: reuses `/volume1/tailscale` state (keeps node identity `nas.tail349f91.ts.net`), `TS_AUTH_ONCE`, health check; validated on NAS
 - [x] Key expiry disabled in admin console (2026-12-30) → existing container reconnected on its own (`nas.tail349f91.ts.net`, 100.87.209.112). No auth key needed: state dir holds the identity
-- [ ] Cut over to repo-managed compose (optional, no auth key needed): `docker rm -f tailscale_tailscale-1 && make tailscale up`. Do it with the pending recreate, then **update the Kuma monitor** target to `tailscale`
+- [x] (done 2026-12-30; same node IP, healthy) Cut over to repo-managed compose (optional, no auth key needed): `docker rm -f tailscale_tailscale-1 && make tailscale up`. Do it with the pending recreate, then **update the Kuma monitor** target to `tailscale`
 - [x] Re-authenticated via **Disable key expiry**; `tailscale status` shows Running
-- [ ] Verify access from a tailnet device (laptop key expired 2026-04-09: re-login on the Mac)
+- [x] (laptop re-logged in; `tailscale ping nas` OK) Verify access from a tailnet device (laptop key expired 2026-04-09: re-login on the Mac)
 - [ ] Alerting (Phase 5) should cover "Tailscale container restarting/logged out"
 
 ### Phase 4 — Updates (Watchtower replacement + major-version notices)
 - [x] `nickfedor/watchtower:1` deployed, Pushover notifications (only on update/failure), 3AM local
 - [x] Opt-out labels on `immich_postgres`, `immich_redis` in compose
-- [ ] Recreate Immich stack (quiet moment, after phone backlog) so the labels take effect
+- [x] (done 2026-12-30) Recreate Immich stack (quiet moment, after phone backlog) so the labels take effect
 - [x] `caddy:2` pinned in compose (applies on next Caddy recreate, Phase 9); Immich digest pins kept; cloudflared/tailscale stay on latest
 - [x] Diun (`crazymax/diun:4`) watching Immich for `vN.0.0` tags → Pushover; test notification sent
 
@@ -92,12 +92,12 @@ Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 - [x] Pushover set up; test pushes delivered (banner confirmed)
 - [x] Uptime Kuma live (claimed 2026-12-30): Pushover notifications; 9 monitors (Immich API internal + public, immich_server/postgres/redis/ML, cloudflared, caddy, tailscale), all green
 - [x] Healthchecks.io (free): `nas` (10m/30m, pinged every 10m) + `immich-backup` (1d/3h); heartbeat container live since 2026-12-30 15:05 EST, both pings succeeding
-- [ ] Pushover integration subscribed + attached to both checks (user)
-- [ ] UGOS native notifications: disk/SMART, RAID, system updates
+- [x] Pushover integration subscribed + attached to both checks (user)
+- [ ] UGOS native notifications: disk/SMART, RAID, system updates. UGOS has no readable version file (it only logs `OS_VERSION=` to syslog during updates), so a DIY update-available alert isn't worth building; rely on the UGOS update policy plus Kuma/Healthchecks for reboots
 - [ ] Fire a test alert of each type
 
 ### Phase 6 — NAS hardening
-- [ ] UGOS fully updated (in progress); enable automatic security updates if available
+- [x] UGOS updated 2026-12-30 (Docker came back on its own; Kuma alerted via Pushover). - [ ] Set UGOS update policy; enable automatic security updates if available
 - [ ] Check the `/volume1` NVMe cache mode in UGOS (Storage). If read-write, switch to read-only cache (or add a 2nd NVMe as a mirror). Photos are the source of truth
 - [ ] Accept or mitigate `/volume2` single-NVMe risk (DB dumps exist; consider 2nd NVMe mirror later)
 - [x] Audit (read-only): root login off; 2 authorized keys; `reem` in docker group (root-equivalent); LAN listeners inventoried
@@ -108,6 +108,8 @@ Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 - [x] UGREENlink: never enabled (user); no relay processes, and all outbound TCP is Tailscale (DERP/control). Tailscale covers remote admin
 - [ ] UGOS admin 2FA
 - [ ] Clean up stale images (`alpine`, `hello-world`, dangling)
+- [x] Removed the Mac-era `backup_photo_dbs.sh` and `setup_backup_launch_agent.sh`; README backup section rewritten around Immich's built-in backup (2026-12-30)
+- [ ] Uptime Kuma: change the Tailscale container monitor from `tailscale_tailscale-1` to `tailscale` (user)
 
 ### Phase 7 — PhotoPrism retirement
 - [x] Final archive → `/volume1/photos/backups/photoprism-final-2026-12-30/` (PP's own last DB dump 2026-08-27 + albums/config/users, and 9,554 sidecar YAMLs). Generated JPEG sidecars (42 GB) and cache (7 GB) not archived (regenerable)
@@ -142,11 +144,11 @@ make all pull && make all up          # recreates only containers whose config c
 ⚠️ `make all up` now also starts the monitoring stack. Claim Uptime Kuma's admin account at http://dxp4800plus-f4f0.local:3001 right away.
 
 Queued changes:
-- [ ] Watchtower: `WATCHTOWER_NOTIFICATION_TITLE_TAG=photo-stack`
-- [ ] Diun: `hostname: nas`
-- [ ] Immich: Watchtower opt-out labels on `immich_postgres` / `immich_redis` (brief Immich restart, so do it when the phone isn't mid-upload)
-- [ ] Caddy: `caddy:latest` → `caddy:2` (brief proxy blip)
-- [ ] All compose files share project name `photostack` (watchtower.yml was `watchtower`; with multiple `-f` files the last `name:` wins, so `make all` would have conflicted)
+- [x] Watchtower: `WATCHTOWER_NOTIFICATION_TITLE_TAG=photo-stack`
+- [x] Diun: `hostname: nas`
+- [x] Immich: Watchtower opt-out labels on `immich_postgres` / `immich_redis` (brief Immich restart, so do it when the phone isn't mid-upload)
+- [x] Caddy: `caddy:latest` → `caddy:2` (brief proxy blip)
+- [x] All compose files share project name `photostack` (watchtower.yml was `watchtower`; with multiple `-f` files the last `name:` wins, so `make all` would have conflicted)
 - [x] Monitoring stack first start (heartbeat + Uptime Kuma): done 2026-12-30
 - ⚠️ `make all up` includes `tailscale`: do the Phase 3 cut-over (remove `tailscale_tailscale-1`) first
 

@@ -406,57 +406,21 @@ Watchtower never crosses a major (`IMMICH_VERSION=v4` stays on v4). When Diun pu
 
 Don't skip majors: go v2 → v3 → v4, one at a time. Postgres major upgrades are a separate step; Immich ships an in-place `…-upgrade` image (see the v4 migration guide), so do it on its own day with its own backup.
 
-## 💾 Backup DB + Configs to NAS
+## 💾 Backups
 
-**NAS host (current):** Immich's built-in job dumps the DB daily at 02:00 to `<UPLOAD_LOCATION>/backups` (on the RAID array), and the heartbeat alerts if a fresh one is missing. Take a manual `pg_dumpall` before any major upgrade (see above).
+### Database (automatic)
+Immich's built-in backup job (Administration → Settings → Backup) dumps the database daily at 02:00 to `<UPLOAD_LOCATION>/backups` on the RAID array. The heartbeat container pings Healthchecks.io only while the newest dump is under 26 hours old, so a missed backup sends an alert.
 
-**Mac host (legacy):** the `launchd` script below backs up from a Mac Docker host. Its PhotoPrism parts are obsolete.
+Take a manual `pg_dumpall` before any major upgrade or Postgres change (see the upgrade runbook above). Keep those dumps in `/volume1/photos/backups/immich/`.
 
-All DB/config backups are stored under `/photos/backups/`.
+To restore, follow [Immich's backup and restore guide](https://docs.immich.app/administration/backup-and-restore).
 
-Script: `scripts/backup_photo_dbs.sh`
+### What the database backups don't cover
+- **Photo and video originals:** on the RAID array only. RAID survives up to two failed drives, but not deletion, theft, fire or the NAS itself failing. Off-site backup is out of scope for now. That matters more once Free Up Space removes items from iCloud.
+- **`.env` (secrets):** not in git. Keep a copy next to the manual dumps (`env-backup-<date>.env`) whenever it changes.
+- **Uptime Kuma data, Immich cache, repo working copy:** on `/volume2`, a single NVMe drive. Everything there can be rebuilt (Kuma's monitors are listed in this README).
 
-Make it executable:
-
-```bash
-chmod +x scripts/backup_photo_dbs.sh
-```
-
-### ⚙️ Automating Backups (macOS `launchd`)
-
-`launchd` is preferred over `cron` for macOS because it:
-
-* Handles sleep/wake cycles gracefully
-* Uses native logging under `~/Library/Logs`
-* Can be managed with `launchctl` or `brew services`
-
-#### Dependencies
-
-```bash
-brew install watch plistwatch
-```
-
-#### Launch Agent: `~/Library/LaunchAgents/com.user.photo-backup-dbs.plist`
-
-Write the Launch Agent plist with the helper script (defaults: Sunday 3 AM; adjust with `--weekday`/`--hour`):
-
-```bash
-chmod +x scripts/setup_backup_launch_agent.sh
-./scripts/setup_backup_launch_agent.sh
-```
-
-Load and verify:
-
-```bash
-launchctl load ~/Library/LaunchAgents/com.user.photo-backup-dbs.plist
-launchctl start com.user.photo-backup-dbs
-launchctl list | grep photo-backup-dbs
-tail -f ~/Library/Logs/photo-backup-dbs.log
-```
-
-✅ Backups run weekly (Sunday 3 AM). Adjust `Weekday`/`Hour` as needed.
-
-Use `./scripts/setup_backup_launch_agent.sh --help` to see override options.
+> The old Mac-era scripts (`backup_photo_dbs.sh`, `setup_backup_launch_agent.sh`) were removed in Dec 2026. They are still in git history. If the old Docker host still has the `com.user.photo-backup-dbs` launch agent, remove it with `launchctl unload ~/Library/LaunchAgents/com.user.photo-backup-dbs.plist && rm ~/Library/LaunchAgents/com.user.photo-backup-dbs.plist`.
 
 ---
 
