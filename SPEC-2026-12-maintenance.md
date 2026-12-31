@@ -107,7 +107,7 @@ Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 - [x] Both authorized keys are yours (laptop + Mac mini, ED25519)
 - [x] Router: no port forwards, UPnP off (user confirmed 2026-12-30). Public access is only via the outbound Cloudflare Tunnel
 - [x] UGREENlink: never enabled (user); no relay processes, and all outbound TCP is Tailscale (DERP/control). Tailscale covers remote admin
-- [ ] UGOS admin 2FA
+- [x] UGOS admin 2FA (enabled by user 2026-12-31)
 - [x] Clean up stale images: removed alpine, hello-world, Immich v2/v3 server+ML, PG19 `-upgrade`, `caddy:latest` tag (~6 GB). PG14 image kept as `postgres:14-rollback-keep` until `14.bak` is deleted
 - [x] Removed the Mac-era `backup_photo_dbs.sh` and `setup_backup_launch_agent.sh`; README backup section rewritten around Immich's built-in backup (2026-12-30)
 - [x] Uptime Kuma: Tailscale monitor now targets `tailscale` (user)
