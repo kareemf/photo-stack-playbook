@@ -98,7 +98,7 @@ Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 - [x] Test alerts fired 2026-12-30: Diun test, Watchtower startup message, Healthchecks down→up for both checks (user confirmed), Uptime Kuma down events during the PG19 upgrade
 
 ### Phase 6 — NAS hardening
-- [x] UGOS updated 2026-12-30 (Docker came back on its own; Kuma alerted via Pushover). - [ ] Set UGOS update policy; enable automatic security updates if available
+- [x] UGOS updated 2026-12-30 (Docker came back on its own; Kuma alerted via Pushover). Update policy (user, 2026-12-31): already set to download important updates automatically
 - [x] `/volume1` NVMe cache mode is `writethrough` (smq policy): every write reaches the RAID before it's acknowledged, so losing the NVMe costs no data
 - [x] Mitigate `/volume2` single-NVMe risk: remove the `/volume1` SSD cache and use that NVMe to mirror Volume 2 (Phase 6a). Done 2026-12-31: `md3` RAID1 `[UU]`
 - [x] Audit (read-only): root login off; 2 authorized keys; `reem` in docker group (root-equivalent); LAN listeners inventoried
