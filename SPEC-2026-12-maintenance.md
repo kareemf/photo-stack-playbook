@@ -68,7 +68,7 @@ Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 
 ### Phase 2b — Postgres 14 → 19 (done 2026-12-30, same day as v4 at user's request)
 - [x] Fresh dump (`manual-pre-pg19-20261230T212703-v4-pg14.sql.gz`, 97M) + cold data-dir tarball (`pg14-datadir-cold-20261230T212810.tgz`, 231M); used the official in-place `ghcr.io/immich-app/postgres:19-vectorchord1.5.0-upgrade` image (keeps `14.bak` inside `DB_DATA_LOCATION` for rollback), then switch to `19-vectorchord1.5.0`
-- [x] PG 19.0, vchord 1.5.0, vector 0.8.1; clip/face indexes rebuilt by Immich; no schema drift; counts identical (27,593 assets, 7 albums, 14,696 faces, 15,980 smart_search). Final image digest-pinned. [ ] User: smart search returns results in the web app
+- [x] PG 19.0, vchord 1.5.0, vector 0.8.1; clip/face indexes rebuilt by Immich; no schema drift; counts identical (27,593 assets, 7 albums, 14,696 faces, 15,980 smart_search). Final image digest-pinned. Smart search confirmed by user
 - [x] Rollback path documented (ops log): stop, delete `19` folder, move `14.bak` contents back, PG14 image (digest in compose comment); or restore the cold tarball / pg_dumpall
 - [ ] Delete `14.bak` (and the cold tarball, and image `ghcr.io/immich-app/postgres:14-rollback-keep`) after a week of stable running and a successful nightly backup on PG19 (~2027-01-06)
 
@@ -130,7 +130,7 @@ Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 - [ ] Serve public share links from a separate public host (e.g. `share.<your-domain>`) via `immich-public-proxy`, which only exposes shared content and never the login/API; set Immich's "External domain" for share links
 - [ ] Phone app access: Tailscale when off-LAN, or Immich mobile custom headers with a Cloudflare Access service token
 - [ ] Defense in depth: Cloudflare WAF rate limit on `/api/auth/login` (router: no port forwards, UPnP off — confirmed 2026-12-30)
-- [ ] Review existing share links (expiry, passwords)
+- [x] Review existing share links: none exist (0 in baseline)
 
 ## Pending recreate (apply after next NAS update/reboot)
 
