@@ -93,14 +93,14 @@ Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 - [x] Uptime Kuma live (claimed 2026-12-30): Pushover notifications; 9 monitors (Immich API internal + public, immich_server/postgres/redis/ML, cloudflared, caddy, tailscale), all green
 - [x] Healthchecks.io (free): `nas` (10m/30m, pinged every 10m) + `immich-backup` (1d/3h); heartbeat container live since 2026-12-30 15:05 EST, both pings succeeding
 - [x] Pushover integration subscribed + attached to both checks (user)
-- [ ] UGOS native notifications: disk/SMART, RAID, system updates. UGOS has no readable version file (it only logs `OS_VERSION=` to syslog during updates), so a DIY update-available alert isn't worth building; rely on the UGOS update policy plus Kuma/Healthchecks for reboots
+- [ ] UGOS native notifications: disk/SMART, RAID (now also needed for the Volume 2 mirror, Phase 6a step 5), system updates. UGOS has no readable version file (it only logs `OS_VERSION=` to syslog during updates), so a DIY update-available alert isn't worth building; rely on the UGOS update policy plus Kuma/Healthchecks for reboots
 - [x] Kuma's Pushover device field was `nas` (limits delivery to a device with that name); cleared by user 2026-12-30. Suggested: priority High + Default enabled
 - [x] Test alerts fired 2026-12-30: Diun test, Watchtower startup message, Healthchecks down→up for both checks (user confirmed), Uptime Kuma down events during the PG19 upgrade
 
 ### Phase 6 — NAS hardening
 - [x] UGOS updated 2026-12-30 (Docker came back on its own; Kuma alerted via Pushover). - [ ] Set UGOS update policy; enable automatic security updates if available
 - [x] `/volume1` NVMe cache mode is `writethrough` (smq policy): every write reaches the RAID before it's acknowledged, so losing the NVMe costs no data
-- [ ] Accept or mitigate `/volume2` single-NVMe risk (DB dumps exist; consider 2nd NVMe mirror later)
+- [ ] Mitigate `/volume2` single-NVMe risk: remove the `/volume1` SSD cache and use that NVMe to mirror Volume 2 (Phase 6a)
 - [x] Audit (read-only): root login off; 2 authorized keys; `reem` in docker group (root-equivalent); LAN listeners inventoried
 - [x] SSH auth methods probed: server offers `publickey,password` → password auth is ON
 - [x] SSH key-only: user added `/etc/ssh/sshd_config.d/00-key-only.conf` (`PasswordAuthentication no`); re-probe shows only `(publickey)`. README has the post-UGOS-update check
@@ -111,6 +111,40 @@ Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 - [x] Clean up stale images: removed alpine, hello-world, Immich v2/v3 server+ML, PG19 `-upgrade`, `caddy:latest` tag (~6 GB). PG14 image kept as `postgres:14-rollback-keep` until `14.bak` is deleted
 - [x] Removed the Mac-era `backup_photo_dbs.sh` and `setup_backup_launch_agent.sh`; README backup section rewritten around Immich's built-in backup (2026-12-30)
 - [x] Uptime Kuma: Tailscale monitor now targets `tailscale` (user)
+
+### Phase 6a — SSD cache → Volume 2 mirror, thumbnails to NVMe (approved 2026-12-31, in progress)
+
+Why (details and commands in the ops log, 2026-12-31):
+- After the update, UGOS flags Pool 1 "Cache upgradable": its new cache code only applies if the cache is deleted and recreated. That's a natural moment to decide whether to keep the cache at all
+- The cache has been writethrough ("read-only") since it was created (LVM metadata history), so it has never sped up writes. The better upload speed remembered from a year ago most likely came from the RAM upgrade, which went in at the same time
+- Lifetime read hit rate is ~50%. What it mostly speeds up: Immich `thumbs` (12 GB, 68,788 files, on the HDDs)
+- Volume 1 sustained writes: 177 MB/s direct, 224 MB/s buffered. That's 3–4× the 40–70 MB/s Wi-Fi uploads reached, so a write cache wouldn't help (the KB/s stalls are likely Wi-Fi/SMB)
+- A read-write cache on a single SSD is ruled out: its unflushed blocks include the filesystem's own metadata (journal, file tables), so losing that SSD can corrupt the whole 14 TB volume
+- Hardware: SSD 1 = `nvme1n1` (931.5G, unbranded "PCIe SSD") behind `md2` (the cache). SSD 2 = `nvme0n1` (931.5G, Samsung 990 EVO Plus) behind `md3` (Pool 2, already a 1-member raid1). The two are the same size
+- Outcome: Volume 2 (Postgres, landing zone, repo, Kuma, thumbnails) survives one SSD failure. Thumbnails are always read from SSD, not only when the cache happens to hold them. Upload speed is unchanged. Originals, transcoded video (89 GB) and Docker data stay on the HDDs; video streams far below the HDDs' sequential speed
+- The landing-zone habit stays as it is (upload to `/volume2`, then move into `originals` on `/volume1`). No new drive is needed for it
+
+Steps (each state change announced first; you do the UGOS UI steps, I do the SSH steps):
+- [x] **0. Preconditions (read-only).** (2026-12-31: arrays clean, 11 containers healthy, no upload running, SSD 1 rapid SMART test Normal) In UGOS, SSD 1's health/SMART reads Normal. Both pools are Normal. `/proc/mdstat` shows no resync. Pick a quiet time (no phone backlog uploading)
+- [x] **1. Safety net.** (2026-12-31 11:04: `manual-pre-mirror-20261231T110421-v4-pg19.sql.gz`, 97M, 27,597 asset rows; `.env` and Kuma archived to `/volume1/photos/backups/config/`) Manual `pg_dumpall` → `/volume1/photos/backups/immich/manual-pre-mirror-<ts>-v4-pg19.sql.gz` (check it with `gzip -t`). Copy `.env` → `/volume1/photos/backups/config/`. Stop Kuma briefly and archive `/volume2/scratch/uptime-kuma` → `/volume1/photos/backups/config/uptime-kuma-<ts>.tgz`. The repo is already in git
+- [x] **2. Remove the SSD cache (UGOS UI).** (2026-12-31: done online; `pool1-volume1` sits directly on `md1`, `md2` gone, no container restarts) Storage Pool 1 (or Volume 1) → ⋯ → SSD cache → Remove. It's writethrough with 0 dirty blocks, so no flush is needed and Volume 1 stays online. Verify over SSH: no `_lvmcache` dm devices, `sudo lvs` shows `volume1` as a plain LV, `md2` gone, SSD 1 unallocated in UGOS, Immich healthy
+- [ ] **3. Convert Pool 2 from Basic to RAID1 with SSD 1 (UGOS UI).** (2026-12-31 ~11:10: started; UGOS offered in-place conversion. `md3` recovering `[2/1] [U_]`, UGOS ETA 2.5 h) Pool 2 → ⋯ → look for "Change RAID type" / "Add drive". Continue only if the dialog says it erases **SSD 1** alone. If it warns that Pool 2's data will be erased, cancel. Online; the resync copies ~916 GB, capped at 600 MB/s (`speed_limit_max`), so 30–60 min. Verify: `md3 ... [2/2] [UU]`, and UGOS shows "RAID 1, Normal"
+  - **Decision point** if UGOS has no in-place conversion: either (a) recreate the read-only cache and still do step 4 (thumbnails can be regenerated, so a single SSD is acceptable for them), or (b) rebuild Pool 2 as RAID1 using backup/restore (`RUNBOOK-rebuild-volume2.md`, ~1–2 h of downtime). No manual `mdadm` behind UGOS's back
+- [ ] **4. Move thumbnails to Volume 2** ([Immich custom locations](https://docs.immich.app/guides/custom-locations): `THUMB_LOCATION` → `/data/thumbs`; thumbs and previews live in the same folder and can't be split)
+  - Repo: `compose/immich.yml` gets `- ${THUMB_LOCATION:?set THUMB_LOCATION in .env}:/data/thumbs` under `immich-server`. Also update `.env.example`, the README storage layout and `RUNBOOK-rebuild-volume2.md`. Commit, `git push nas`
+  - NAS: `rsync -aH` the 12 GB to `/volume2/scratch/immich/thumbs` while Immich runs (`immich_server` runs as root, so a UGOS share is fine per the Phase 1 rule). Stop `immich-server`, run a final `rsync -aH --delete`, add `THUMB_LOCATION` to `.env`, save a `.env` copy to `/volume1`, then `make immich up`. Downtime ~1–2 min
+  - Verify: `.immich` marker present in `/data/thumbs` (Immich's startup folder check), `/data/thumbs` is on the NVMe device, server healthy, old photos open in the timeline, a test upload writes its new thumbnail under `/volume2`, Kuma green
+  - Rename the old HDD copy to `thumbs.pre-move-20261231` and delete it with the `14.bak` cleanup (~2027-01-07)
+- [ ] **5. Alert on a degraded mirror (or RAID6).** (code done on branch `maintenance/phase-6a`: 26/26 tests pass on macOS and in the busybox image; a live dry run during the sync reported `degraded: md3 [U_] (recovery 6.1%)`. Left: user creates the Healthchecks.io `raid` check, then `HC_PING_URL_RAID` goes in `.env`, and UGOS notifications) A mirror that degrades silently is the failure this project exists to prevent
+  - UGOS native notifications for storage pool degraded / drive failure (overlaps the Phase 5 open item)
+  - `scripts/heartbeat.sh`: add a `raid` check that reads `/proc/mdstat` (the heartbeat container already sees the host's arrays) and pings `/fail` when any array shows a missing member (`_` in `[UU]`). It gets a new Healthchecks.io check (`HC_PING_URL_RAID`). Written test-first in `scripts/tests/test_heartbeat.sh` with fixture mdstat files (healthy, degraded, resyncing). Verified with a live dry run and a fixture-driven `/fail` → Pushover alert
+- [ ] **6. Docs.** README storage section (`/volume2` mirrored, thumbnails on NVMe, no SSD cache). Runbook: rewrite its premise (it now applies to losing *both* NVMes or a corrupt pool), add `thumbs` to "Lost" with a re-run of Immich's "Generate thumbnails → Missing" job. Record every command in the ops log
+
+Risks:
+- The UGOS conversion dialog wipes the wrong drive/pool → step 1 puts everything on `/volume1` or in git, and the runbook covers a full rebuild
+- UGOS can't convert in place → decision point in step 3
+- Immich refuses to start if `/data/thumbs/.immich` is missing → `rsync -a` keeps the dotfile, and step 4 checks for it
+- Cold reads of originals, Docker images and ML models (all on HDD) lose the cache → accepted. The 32 GB of RAM still caches hot files
 
 ### Phase 7 — PhotoPrism retirement
 - [x] Final archive → `/volume1/photos/backups/photoprism-final-2026-12-30/` (PP's own last DB dump 2026-08-27 + albums/config/users, and 9,554 sidecar YAMLs). Generated JPEG sidecars (42 GB) and cache (7 GB) not archived (regenerable)
@@ -178,4 +212,5 @@ Queued changes:
 - 2026-12-30: Postgres 19 migration as a separate phase after v4 settles (PG14 is EOL Nov 2026)
 - 2026-12-30: Alerts: free or one-time cost only, no monthly fees; emergency-level alerts nice-to-have, not required. Push service: **Pushover** ($5 one-time); email copies not requested
 - 2026-12-30: Off-site backup explicitly out of scope
+- 2026-12-31: Don't recreate the SSD cache UGOS flagged as upgradable. Reuse that NVMe to mirror Volume 2 and move Immich thumbnails onto Volume 2 (Phase 6a). No read-write cache on a single SSD
 - 2026-12-30: Single user today; friends & family accounts planned. NAS may become sole source of truth for some media (esp. video) → data-safety steps (backups before every upgrade, DB never auto-updated) are non-negotiable

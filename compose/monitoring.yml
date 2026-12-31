@@ -1,6 +1,7 @@
 # Monitoring
 # - heartbeat:   outbound pings to Healthchecks.io (hosted). Detects the cases nothing on the NAS can
-#                report itself: NAS down, internet down, Docker stuck, and stale Immich DB backups.
+#                report itself: NAS down, internet down, Docker stuck, stale Immich DB backups, and a
+#                degraded RAID array (it reads /proc/mdstat, which shows the host's arrays).
 #                See scripts/heartbeat.sh. HC_PING_URL_* come from .env (empty = dry run, logs only).
 # - uptime-kuma: inside-out checks (containers + the public URL via Cloudflare) -> Pushover.
 #                ⚠️ First start shows a setup page where anyone on the LAN can create the admin
@@ -17,6 +18,7 @@ services:
     environment:
       HC_PING_URL_NAS: "${HC_PING_URL_NAS:-}"
       HC_PING_URL_BACKUP: "${HC_PING_URL_BACKUP:-}"
+      HC_PING_URL_RAID: "${HC_PING_URL_RAID:-}"
       BACKUP_DIR: /backups
       BACKUP_MAX_AGE_HOURS: "26"
       HEARTBEAT_INTERVAL_SECONDS: "600"   # matches the Healthchecks.io "nas" period (10m; grace 30m)

@@ -1,6 +1,6 @@
-# Runbook: rebuilding after the `/volume2` NVMe fails
+# Runbook: rebuilding after `/volume2` is lost
 
-`/volume2` is a single NVMe drive with no redundancy. The design goal is that losing it costs **a few hours of rebuilding, not data**. This runbook is how. Expect 1–2 hours.
+`/volume2` is a two-NVMe mirror (RAID1, since 2026-12-31). **One SSD failing is not a rebuild**: the volume keeps running, the heartbeat's RAID check alerts, and you swap the drive and repair the pool in UGOS (see the README's backup section). This runbook is for losing the whole volume: both SSDs, a corrupt pool, or an accidental delete. The design goal is that this costs **a few hours of rebuilding, not data**. Expect 1–2 hours, plus thumbnail regeneration running in the background.
 
 Run everything on the NAS over SSH unless a step says otherwise. For the exact commands and output from when this stack was set up, see `OPS-LOG-2026-12.md`.
 
@@ -18,7 +18,8 @@ Run everything on the NAS over SSH unless a step says otherwise. For the exact c
 - The repo working copy (`/volume2/scratch/photo-stack-playbook`), including `.env`
 - The Postgres data folder (`/volume2/@photostack/postgres`, kept outside any UGOS shared folder; see "Why `@photostack`" below)
 - Immich's cache (`/volume2/scratch/immich/cache`): regenerates on its own
-- Uptime Kuma's data (`/volume2/scratch/uptime-kuma`): monitors must be recreated
+- Immich's thumbnails and previews (`/volume2/scratch/immich/thumbs`, ~12 GB): regenerated from the originals in step 7 (hours of CPU; the timeline shows blank tiles until then)
+- Uptime Kuma's data (`/volume2/scratch/uptime-kuma`): monitors must be recreated, unless a recent archive exists in `/volume1/photos/backups/config/uptime-kuma-*.tgz` (step 8)
 - The live Caddyfile (`/volume2/scratch/caddy/Caddyfile`): a copy is in git as `compose/Caddyfile`
 
 ## Keep this runbook working
@@ -36,7 +37,7 @@ These must be true **before** the drive fails:
 ## Steps
 
 ### 1. Replace the drive
-In UGOS → Storage, create a storage pool and volume on the new NVMe, plus a shared folder named `scratch`.
+In UGOS → Storage, create a storage pool (RAID1 across both NVMe slots) and volume, plus a shared folder named `scratch`.
 If the new volume isn't `/volume2`, update every `/volume2/...` path in `.env` in step 3.
 
 ### 2. Restore the repo
@@ -65,10 +66,12 @@ docker exec immich_postgres psql -U postgres -c "ALTER USER postgres PASSWORD '<
 
 ### 4. Recreate folders and the Caddyfile
 ```sh
-mkdir -p /volume2/scratch/immich/cache /volume2/scratch/uptime-kuma \
+mkdir -p /volume2/scratch/immich/cache /volume2/scratch/immich/thumbs /volume2/scratch/uptime-kuma \
          /volume2/scratch/caddy/certs /volume2/scratch/.cloudflared
 cp compose/Caddyfile /volume2/scratch/caddy/Caddyfile
+touch /volume2/scratch/immich/thumbs/.immich
 ```
+The `.immich` marker matters: the restored database records that the thumbnails folder was already set up, so Immich's startup folder check refuses to start without the marker ([system integrity](https://docs.immich.app/administration/system-integrity)).
 The Postgres folder lives at the volume's top level, outside the share. Creating it needs root, which `reem` doesn't have, so create it from a throwaway container:
 ```sh
 img=$(docker compose --env-file .env -f compose/immich.yml config --images | grep postgres)
@@ -104,11 +107,14 @@ docker exec immich_postgres psql -U postgres -d immich -tAc 'select count(*) fro
 - **Asset count:** close to the last known count. Anything uploaded after the dump was taken is missing from the database, though the files are still on disk.
 - **Immich's logs:** `docker logs immich_server` shows `No schema drift detected`.
 - **Tailscale:** `tailscale ping nas` from the laptop answers with the same IP as before.
-- **Healthchecks.io:** both checks get pings again within 10 minutes.
+- **Thumbnails:** Administration → Jobs → Generate Thumbnails → **Missing**.
+- **Healthchecks.io:** all three checks (`nas`, `immich-backup`, `raid`) get pings again within 10 minutes.
 - **Phone:** a new photo reaches Immich.
 
 ### 8. Rebuild Uptime Kuma
-Kuma starts empty. Open `http://<nas>:3001` and **claim the admin account immediately**; until you do, anyone on the LAN can.
+If `/volume1/photos/backups/config/uptime-kuma-*.tgz` exists, restore the newest one instead (`docker stop uptime_kuma`, extract it into `/volume2/scratch/`, `docker start uptime_kuma`) and skip the rest of this step.
+
+Otherwise Kuma starts empty. Open `http://<nas>:3001` and **claim the admin account immediately**; until you do, anyone on the LAN can.
 Then:
 - Add the Pushover notification: the **nas-uptime-kuma** app token, priority High, "Default enabled" on.
 - Recreate the monitors listed in the README under "Updates, Monitoring & Alerts", each with 2 retries.

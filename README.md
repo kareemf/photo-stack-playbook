@@ -94,20 +94,23 @@ photo-stack/
 ```
 /volume1/photos/                    # RAID array
 ├── originals/                      # Main library (RAW/JPG/Video, Insta360/), Immich external library (read-only)
-├── uploads/from-immich/            # Immich UPLOAD_LOCATION
+├── uploads/from-immich/            # Immich UPLOAD_LOCATION (originals, encoded-video)
 │   └── backups/                    # Immich daily DB dumps
 └── backups/                        # Manual dumps, archives
     ├── immich/
     └── photoprism-final-2026-12-30/
 
-/volume2/                           # NVMe (fast, single disk)
+/volume2/                           # NVMe RAID1 (2× 1 TB mirror, since 2026-12-31)
 ├── @photostack/postgres/           # DB_DATA_LOCATION: NOT in a shared folder (see below)
 └── scratch/                        # UGOS shared folder
     ├── immich/cache/               # IMMICH_CACHE_LOCATION (v4+)
+    ├── immich/thumbs/              # THUMB_LOCATION: timeline thumbnails + previews (regenerable)
     ├── uptime-kuma/                # UPTIME_KUMA_DATA_LOCATION
     ├── caddy/Caddyfile             # CADDYFILE_TARGET (copy in git: compose/Caddyfile)
     └── photo-stack-playbook/       # this repo (deploy target)
 ```
+
+There is no SSD cache in front of `/volume1`. The NVMe that held it now mirrors `/volume2`, and the thumbnails moved there instead (see `SPEC-2026-12-maintenance.md`, Phase 6a). A cache could only ever have sped up reads (UGOS created it writethrough), and Volume 1 sustains 177–224 MB/s of writes, far more than Wi-Fi uploads reach.
 
 > ⚠️ **Keep Postgres data out of UGOS shared folders.** UGOS's File Manager can re-apply its default permissions across a share while you browse it. Postgres runs as a non-root user and needs owner-only files, so this breaks it. It happened on 2026-12-30, causing a 16-minute outage with Immich returning 500 errors. Its data lives in `/volume2/@photostack/postgres` instead. The details are in [RUNBOOK-rebuild-volume2.md](RUNBOOK-rebuild-volume2.md#why-photostack).
 
@@ -314,7 +317,7 @@ All alerts go to **Pushover**, one Pushover application per sender so each shows
 
   Kuma reaches `immich_server` by name because it shares the `photo_net` Docker network. A Docker Container monitor goes down when the container stops, restarts in a loop, or reports unhealthy. Watchtower, Diun and the heartbeat aren't monitored here: if the heartbeat stops, Healthchecks.io alerts.
   </details>
-- **heartbeat** (`scripts/heartbeat.sh`) pings [Healthchecks.io](https://healthchecks.io) every 10 minutes: `HC_PING_URL_NAS` (alive) and `HC_PING_URL_BACKUP` (newest Immich DB dump < 26h old and > 1MB). If pings stop, Healthchecks.io alerts you. That covers what nothing on the NAS can report: the NAS itself, or the internet, being down. Run the tests with `sh scripts/tests/test_heartbeat.sh`.
+- **heartbeat** (`scripts/heartbeat.sh`) pings [Healthchecks.io](https://healthchecks.io) every 10 minutes: `HC_PING_URL_NAS` (alive), `HC_PING_URL_BACKUP` (newest Immich DB dump < 26h old and > 1MB) and `HC_PING_URL_RAID` (every md array complete: a dead drive in the RAID6 or the `/volume2` mirror pings `/fail`, naming the array and any rebuild progress). If pings stop, Healthchecks.io alerts you. That covers what nothing on the NAS can report: the NAS itself, or the internet, being down. Run the tests with `sh scripts/tests/test_heartbeat.sh`.
 
 💡 Handy commands once everything is up and running
 ```sh
@@ -453,9 +456,12 @@ To restore, follow [Immich's backup and restore guide](https://docs.immich.app/a
 ### What the database backups don't cover
 - **Photo and video originals:** on the RAID array only. RAID survives up to two failed drives, but not deletion, theft, fire or the NAS itself failing. Off-site backup is out of scope for now. That matters more once Free Up Space removes items from iCloud.
 - **`.env` (secrets):** not in git, and it lives on `/volume2`. Save a copy to `/volume1/photos/backups/config/` after every change; the command is in the runbook below.
-- **Everything else on `/volume2`** (a single NVMe drive, no redundancy): the repo working copy, the Postgres data folder, Immich's cache, Uptime Kuma's data and the live Caddyfile. All of it can be rebuilt in a few hours without losing data.
+- **Everything else on `/volume2`** (an NVMe mirror: it survives one SSD failing, but not deletion or both failing): the repo working copy, the Postgres data folder, Immich's cache and thumbnails, Uptime Kuma's data and the live Caddyfile. All of it can be rebuilt in a few hours without losing data.
 
-### If the `/volume2` NVMe fails
+### If one `/volume2` NVMe fails
+The heartbeat's RAID check alerts and the volume keeps running on the other SSD. Replace the drive and repair the pool in UGOS (Storage → Storage Pool 2), then confirm `cat /proc/mdstat` shows `md3 … [2/2] [UU]`.
+
+### If `/volume2` is lost (both NVMes, or a corrupt pool)
 Follow **[RUNBOOK-rebuild-volume2.md](RUNBOOK-rebuild-volume2.md)**. It covers what survives, what to keep up to date beforehand, and step-by-step rebuild and database restore (the restore was tested against Postgres 19).
 
 > The old Mac-era scripts (`backup_photo_dbs.sh`, `setup_backup_launch_agent.sh`) were removed in Dec 2026. They are still in git history. If the old Docker host still has the `com.user.photo-backup-dbs` launch agent, remove it with `launchctl unload ~/Library/LaunchAgents/com.user.photo-backup-dbs.plist && rm ~/Library/LaunchAgents/com.user.photo-backup-dbs.plist`.

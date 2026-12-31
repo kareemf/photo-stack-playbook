@@ -21,6 +21,9 @@ services:
       - ${UPLOAD_LOCATION}:/data
       # v4+: server cache (reverse geocoding etc., a few GB). Put on fast local storage (SSD); safe to delete.
       - ${IMMICH_CACHE_LOCATION:-./cache}:/cache
+      # Thumbnails + previews (what the timeline reads). Kept on the mirrored NVMe, apart from UPLOAD_LOCATION on the HDDs.
+      # Regenerable (Administration → Jobs → Generate Thumbnails → Missing). https://docs.immich.app/guides/custom-locations
+      - ${THUMB_LOCATION:?set THUMB_LOCATION in .env}:/data/thumbs
       - /etc/localtime:/etc/localtime:ro
       - ${NAS_MOUNT_POINT}/originals:/originals:ro
     env_file:
