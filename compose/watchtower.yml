@@ -4,7 +4,8 @@
 #   Containers labelled com.centurylinklabs.watchtower.enable=false are skipped (databases).
 # - Diun: notify-only. Tells you when a new *major* Immich release exists, so you can upgrade by hand
 #   following the migration guide (see README "Upgrading Immich across major versions").
-# Both notify via Pushover (PUSHOVER_APP_TOKEN / PUSHOVER_USER_KEY in .env).
+# Both notify via Pushover. Each has its own Pushover application (own name + icon) so senders are easy to tell apart:
+# PUSHOVER_TOKEN_WATCHTOWER / PUSHOVER_TOKEN_DIUN, falling back to the shared PUSHOVER_APP_TOKEN if unset.
 name: photostack
 
 services:
@@ -18,7 +19,7 @@ services:
       WATCHTOWER_INCLUDE_RESTARTING: "true"
       # 3AM local time (cron: second minute hour day month weekday)
       WATCHTOWER_SCHEDULE: "0 0 3 * * *"
-      WATCHTOWER_NOTIFICATION_URL: "pushover://shoutrrr:${PUSHOVER_APP_TOKEN}@${PUSHOVER_USER_KEY}/?priority=-1&title=photo-stack%3A%20updates"
+      WATCHTOWER_NOTIFICATION_URL: "pushover://shoutrrr:${PUSHOVER_TOKEN_WATCHTOWER:-${PUSHOVER_APP_TOKEN}}@${PUSHOVER_USER_KEY}/?priority=-1&title=photo-stack%3A%20updates"
       WATCHTOWER_NOTIFICATIONS_HOSTNAME: "nas"
       WATCHTOWER_NOTIFICATION_TITLE_TAG: "photo-stack"   # title becomes "[photo-stack] Watchtower updates on nas"
       # Report mode + template: only notify when something was updated or failed (empty message = no push)
@@ -54,7 +55,7 @@ services:
       DIUN_WATCH_SCHEDULE: "0 9 * * *"     # daily 9AM local
       DIUN_WATCH_FIRSTCHECKNOTIF: "false"  # don't notify about tags that already exist
       DIUN_PROVIDERS_FILE_FILENAME: "/etc/diun/images.yml"
-      DIUN_NOTIF_PUSHOVER_TOKEN: "${PUSHOVER_APP_TOKEN}"
+      DIUN_NOTIF_PUSHOVER_TOKEN: "${PUSHOVER_TOKEN_DIUN:-${PUSHOVER_APP_TOKEN}}"
       DIUN_NOTIF_PUSHOVER_RECIPIENT: "${PUSHOVER_USER_KEY}"
     volumes:
       - "./diun/images.yml:/etc/diun/images.yml:ro"
