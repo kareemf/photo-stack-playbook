@@ -93,7 +93,7 @@ photo-stack/
 
 ```
 /volume1/photos/                    # RAID array
-├── originals/                      # Main library (RAW/JPG/Video), Immich external library (read-only)
+├── originals/                      # Main library (RAW/JPG/Video, Insta360/), Immich external library (read-only)
 ├── uploads/from-immich/            # Immich UPLOAD_LOCATION
 │   └── backups/                    # Immich daily DB dumps
 └── backups/                        # Manual dumps, archives
@@ -355,15 +355,37 @@ Official docs: https://docs.immich.app/features/libraries/
 * Hit Validate
 * Hit Save
 
-##### Exclude RAWs
+##### Exclude raw camera files
 
-> We don't want to import the raw files to Immich
+> Raw files stay archived on the NAS for re-editing; Immich shows only the exports.
 
 - Official docs: https://docs.immich.app/features/libraries/
-  
-* Menu -> Scan Settings -> Add exlusion pattern
-* Add: `**/*.{arw,cr2,cr3,dng,nef,orf,pef,raf,rw2,srw}`
+
+* Menu -> Scan Settings -> Add exclusion pattern
+* Add each of these:
+  * `**/*.{arw,cr2,cr3,dng,nef,orf,pef,raf,rw2,srw}`: still-camera RAW (e.g. Fujifilm `.raf`)
+  * `**/*.{insv,insp,lrv}`: Insta360 raw 360° video and photos, plus low-res proxies. Immich treats `.insv` as plain MP4 and would show unwatchable side-by-side fisheye footage (and transcode hour-long files for nothing).
 * Hit Save
+
+##### Adding camera footage (Fujifilm, Insta360, …)
+
+Copy it straight into the external library on the NAS, not through the Immich app. Uploading would duplicate the file into `UPLOAD_LOCATION` and transcode it.
+
+```
+/volume1/photos/originals/
+  Insta360/
+    2026-12-24 Event/            # raw .insv/.insp/.lrv: archive, excluded from Immich
+    2026-12-24 Event exports/    # reframed MP4s from Insta360 Studio/app: shown in Immich
+  5-17-25 Some Shoot/            # Fujifilm .raf (excluded) + in-camera JPGs
+  5-17-25 Some Shoot exps/       # edited exports
+```
+
+- **Copy:** Finder over SMB is fine for occasional files. For multi-GB files use resumable rsync:
+  ```sh
+  rsync -av --progress --partial "/path/to/Event/" "<nas-user>@<nas-host>:/volume1/photos/originals/Insta360/Event/"
+  ```
+- **Then:** Administration → External Libraries → **Scan**, so the files appear immediately rather than at the next scheduled scan.
+- **Avoid duplicates:** if a clip is already in Apple Photos (and so backed up by the phone app), archive only its raw file here, not another MP4 export. Messages and WhatsApp copies are recompressed; don't archive those.
 
 !!! Note
   If you add additional volumes, expose them to both `immich-server` and `database`
