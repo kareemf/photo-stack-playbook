@@ -27,11 +27,11 @@ Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 ## Success criteria
 
 - [ ] Phone app backs up new photos to Immich; a test photo appears within minutes
-- [ ] Immich on v4.0.1 (pinned to `v4` major), DB on supported Postgres/VectorChord, no data loss (asset counts match pre-upgrade)
+- [x] Immich on v4.0.1 (pinned to `v4` major), DB on supported Postgres/VectorChord, no data loss (asset counts match pre-upgrade): PG 19.0 + vchord 1.5.0, counts identical
 - [ ] All containers on current images; no restart loops; NAS on latest UGOS
 - [ ] Immich UI/API not reachable by the public without passing Cloudflare Access; existing public share links still work for non-account holders
-- [ ] Tailscale private access works again and survives container updates/reboots
-- [ ] Alerts (push to phone) for: service down, NAS unreachable, update applied/failed, new major version available, backup missing. Each alert type verified by a deliberate test
+- [x] Tailscale private access works again and survives container updates/reboots (repo-managed container, key expiry disabled, survived the UGOS update reboot)
+- [x] Alerts (push to phone) for: service down, NAS unreachable, update applied/failed, new major version available, backup missing. Each alert type verified by a deliberate test (Kuma, Healthchecks nas + backup, Diun test, Watchtower startup; each sender has its own Pushover app)
 - [ ] Repo on NAS matches `main`; README documents the new runbooks
 
 ## Scope & constraints
@@ -62,7 +62,7 @@ Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 - [x] Browser check through public domain: login + websockets OK (no cross-origin errors)
 - [x] Version + counts verified
 - [x] Phone sync restored 2026-12-30 13:27 after app-side local DB reset + album reselection (see ops log). Backlog: 12,581 selected items draining
-- [ ] Backlog complete; then compare counts and check for duplicates vs the external library (Utilities → Review duplicates)
+- [x] Backlog complete (Remainder 0; 27,593 assets = baseline + 4,165). [ ] User: review 501 duplicate groups (Utilities → Review duplicates), after any Free Up Space run
 - [ ] Turn the app's troubleshooting log level back down when done
 - [ ] Smart search returns results (after v2 ML model download)
 
@@ -79,7 +79,7 @@ Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 - [x] (done 2026-12-30; same node IP, healthy) Cut over to repo-managed compose (optional, no auth key needed): `docker rm -f tailscale_tailscale-1 && make tailscale up`. Do it with the pending recreate, then **update the Kuma monitor** target to `tailscale`
 - [x] Re-authenticated via **Disable key expiry**; `tailscale status` shows Running
 - [x] (laptop re-logged in; `tailscale ping nas` OK) Verify access from a tailnet device (laptop key expired 2026-04-09: re-login on the Mac)
-- [ ] Alerting (Phase 5) should cover "Tailscale container restarting/logged out"
+- [x] Alerting covers Tailscale: Kuma docker monitor on `tailscale` + the container's own healthcheck
 
 ### Phase 4 — Updates (Watchtower replacement + major-version notices)
 - [x] `nickfedor/watchtower:1` deployed, Pushover notifications (only on update/failure), 3AM local
@@ -110,14 +110,14 @@ Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 - [ ] UGOS admin 2FA
 - [ ] Clean up stale images (`alpine`, `hello-world`, dangling)
 - [x] Removed the Mac-era `backup_photo_dbs.sh` and `setup_backup_launch_agent.sh`; README backup section rewritten around Immich's built-in backup (2026-12-30)
-- [ ] Uptime Kuma: change the Tailscale container monitor from `tailscale_tailscale-1` to `tailscale` (user)
+- [x] Uptime Kuma: Tailscale monitor now targets `tailscale` (user)
 
 ### Phase 7 — PhotoPrism retirement
 - [x] Final archive → `/volume1/photos/backups/photoprism-final-2026-12-30/` (PP's own last DB dump 2026-08-27 + albums/config/users, and 9,554 sidecar YAMLs). Generated JPEG sidecars (42 GB) and cache (7 GB) not archived (regenerable)
 - [x] Removed containers + images (3.6 GB reclaimed); dropped `compose/photoprism.yml`, Makefile targets, PP vars in `.env.example`
 - [ ] Caddy + Cloudflare routes for the prism host and `PHOTOPRISM_*` Caddy vars: do with Phase 9 (avoids restarting the proxy mid-sync)
 - [x] Deleted `/volume2/scratch/photoprism` (50 GB) and docker volume `photostack_database` (user approved 2026-12-30; archive kept in `/volume1/photos/backups/photoprism-final-2026-12-30/`)
-- [ ] Keep PhotoPrism README content in git history only; note retirement in README
+- [x] Keep PhotoPrism README content in git history only; note retirement in README
 
 ### Phase 8 — Docs
 - [x] README: Immich-only intro/architecture/structure, deploy-via-`git push nas`, updates/monitoring/alerts, mobile-sync troubleshooting, major-upgrade runbook, Tailscale key-expiry note, quick-recovery refresh
