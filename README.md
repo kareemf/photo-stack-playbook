@@ -404,7 +404,7 @@ Watchtower never crosses a major (`IMMICH_VERSION=v4` stays on v4). When Diun pu
 7. Switch: set `IMMICH_VERSION=vN` in `.env`, then `make immich up`.
 8. Verify: logs show migrations succeeded, "No schema drift detected", and listening on vN; counts match the baseline; web login and live updates work; the phone backs up.
 
-Don't skip majors: go v2 → v3 → v4, one at a time. Postgres major upgrades are a separate step; Immich ships an in-place `…-upgrade` image (see the v4 migration guide), so do it on its own day with its own backup.
+Don't skip majors: go v2 → v3 → v4, one at a time. Postgres major upgrades are a separate step; Immich ships an in-place `…-upgrade` image (see the v4 migration guide), so do it on its own day with its own backup. The database moved from Postgres 14 to 19 this way in Dec 2026; the exact steps, log lines and rollback are in `OPS-LOG-2026-12.md`. The upgrade leaves the old cluster in `<DB_DATA_LOCATION>/14.bak`; delete it once the new version has run stably and a nightly backup has succeeded.
 
 ## 💾 Backups
 
