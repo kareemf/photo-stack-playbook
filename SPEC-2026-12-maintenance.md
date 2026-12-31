@@ -26,7 +26,7 @@ Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 
 ## Success criteria
 
-- [ ] Phone app backs up new photos to Immich; a test photo appears within minutes
+- [x] Phone app backs up new photos to Immich; a test photo appears within minutes (sync restored 2026-12-30; test capture `IMG_2428.MOV` on 2026-12-31 appeared within minutes)
 - [x] Immich on v4.0.1 (pinned to `v4` major), DB on supported Postgres/VectorChord, no data loss (asset counts match pre-upgrade): PG 19.0 + vchord 1.5.0, counts identical
 - [x] All containers on current images; no restart loops; NAS on latest UGOS (2026-12-30: 0 restarts across 11 containers; Watchtower monitor-only run found no newer images; UGOS updated per user)
 - [ ] Immich UI/API not reachable by the public without passing Cloudflare Access; existing public share links still work for non-account holders
@@ -203,7 +203,7 @@ Queued changes:
 
 ## Open questions
 
-- Alert channel: ntfy vs Pushover (decision matrix presented)
+- None. (Alert channel: resolved 2026-12-30, Pushover; see Decisions)
 
 ## Decisions
 
