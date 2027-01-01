@@ -197,7 +197,7 @@ Steps (each state change announced first; production untouched until step 4):
   - Immich Admin → Server settings → **External domain** = `https://share.<your-domain>`, so generated links use it.
   - Verify: a test link (with expiry and password) opens in a logged-out browser on cellular. The login page and `/api/*` are **not** reachable through the share host. Add a Kuma monitor for the share host.
   - Known limit: it's view and download only. Anyone contributing photos needs an account.
-- [ ] **4. Cloudflare Access on `photos.<your-domain>`.**
+- [ ] **4. Cloudflare Access on `photos.<your-domain>`.** **Live 2027-01-01** (app "Immich (photos)", created via the API). Verified from the internet: anonymous → 302 to the team login (including `/api/auth/login`); both service tokens → 200; wrong secret → 401; share host and LAN unaffected; Kuma green with its own token. Remaining (user): phone off-LAN (open and in the background), browser one-time-PIN login and live updates, then check the Access logs after a day or two.
   - Zero Trust → Access application for the hostname.
   - Policy A: allow your email (and family emails as they join) with a one-time email code, session about 30 days.
   - Policy B: Service Auth with **one service token per person**, non-expiring or multi-year, revoked when needed.
