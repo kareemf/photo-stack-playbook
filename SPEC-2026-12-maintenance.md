@@ -265,7 +265,7 @@ Queued changes:
 ## Out of scope
 
 - Off-site backup of originals
-- Migrating off UGOS / hardware changes
+- Migrating off UGOS / hardware changes (incl. a UPS after the 2026-12/2027-01 brownouts; user 2027-01-01: this task is software and networking only)
 
 ## Open questions
 
@@ -273,6 +273,8 @@ Queued changes:
 - (Alert channel: resolved 2026-12-30, Pushover; see Decisions)
 
 ## Decisions
+
+- 2027-01-01: **NFS stays on.** The Mac mount (`scripts/setup_nas_mount.sh`) uses NFSv3; SMB is already off. The listeners on 111/2049 are expected.
 
 - 2027-01-01: **UGOS firewall stays off.** It adds little here: the router has no port forwards or UPnP, public traffic arrives only through the outbound Cloudflare Tunnel, SSH is key-only, and Docker-published ports likely bypass the UGOS rules anyway. Turning it on adds lockout risk for little gain. Revisit if the NAS ever gets a port forward or joins an untrusted network.
 

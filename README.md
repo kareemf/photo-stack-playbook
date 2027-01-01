@@ -399,7 +399,7 @@ Copy it straight into the external library on the NAS, not through the Immich ap
   5-17-25 Some Shoot exps/       # edited exports
 ```
 
-- **Copy:** Finder over SMB is fine for occasional files. For multi-GB files use resumable rsync:
+- **Copy:** Finder via the NFS mount (`~/NAS/photos`; see [Persistent Mount of NAS on Mac](#persistent-mount-of-nas-on-mac); SMB is off on the NAS) is fine for occasional files. For multi-GB files use resumable rsync:
   ```sh
   rsync -av --progress --partial "/path/to/Event/" "<nas-user>@<nas-host>:/volume1/photos/originals/Insta360/Event/"
   ```
