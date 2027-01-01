@@ -158,13 +158,59 @@ Risks:
 - [ ] README public-access (Cloudflare/Caddy) walkthrough still uses `prism.example.com` examples: clean up in Phase 9
 - [ ] README: Cloudflare Access + share-proxy setup (Phase 9)
 
-### Phase 9 — Public exposure (last: most legwork)
-- [ ] Kuma "Immich (public)" monitor will fail once Access is on: add Access service-token headers to it (or bypass `/api/server/ping`)
-- [ ] Put `photos.<your-domain>` behind Cloudflare Access (free; email one-time PIN; allow-list your emails)
-- [ ] Serve public share links from a separate public host (e.g. `share.<your-domain>`) via `immich-public-proxy`, which only exposes shared content and never the login/API; set Immich's "External domain" for share links
-- [ ] Phone app access: Tailscale when off-LAN, or Immich mobile custom headers with a Cloudflare Access service token
-- [ ] Defense in depth: Cloudflare WAF rate limit on `/api/auth/login` (router: no port forwards, UPnP off — confirmed 2026-12-30)
+### Phase 9 — Public access: Cloudflare Access + public share host (rewritten 2026-12-31, awaiting approval)
+
+**Goal:** nobody reaches Immich's login page or API from the internet without passing Cloudflare Access first, while share links keep working for anyone. Both the login page and the API are public today.
+
+**Why this design** (options weighed 2026-12-31):
+- *Tailscale-only* is a non-starter for non-technical family.
+- *Public with stronger logins* (Immich OAuth/OIDC, e.g. Google) has the least friction, but it leaves Immich's code that runs before login exposed to the internet. The NAS is becoming the only copy of some family media, and off-site backup is out of scope, so that exposure matters.
+- *Client certificates* are too fiddly to install on family phones.
+- **Chosen:** Cloudflare Access on the main hostname, a separate read-only public host for share links, and edge filters. **Fallback:** public with stronger logins, if step 1 fails.
+
+**Who is affected:**
+- **Share-only viewers** (expected to be most people) need nothing. A link opens in any browser through the share host, with no account, app or Cloudflare.
+- **Account holders** give you their email address and hand over their phone once for about 2 minutes. You create their Immich account and a per-person Cloudflare service token. On the phone: the Immich app, the server URL, two custom headers (`CF-Access-Client-Id`, `CF-Access-Client-Secret`) and their login. In browsers they get a Cloudflare email code (session about 30 days), then the Immich login. To offboard or handle a lost phone: revoke their token and their Immich sessions.
+
+Steps (each state change announced first; production untouched until step 4):
+- [ ] **1. Header test (go/no-go).** Does the iOS app send custom headers on *every* request, including background uploads?
+  - Temporary hostname `photos-test.<your-domain>` → the same Immich through the tunnel. It's gated by a Caddy rule that rejects requests without a secret header (or by Access with a service token). It logs every rejection.
+  - Your phone points its external URL at the test hostname, with the header(s) added and automatic local-URL switching **off**, so every request goes through the gate.
+  - Test cases: app open; app in the background or phone locked; after a phone restart; on cellular. Run it for about a day, because iOS schedules background uploads itself.
+  - **Pass:** uploads arrive in all four cases, and no request was rejected for a missing header. **Fail:** stop here and revisit the fallback. Steps 2 and 3 still apply.
+  - Afterwards: remove the test hostname and the Caddy rule, and restore the phone's settings.
+- [ ] **2. Edge filters** (independent of the rest; can go first).
+  - A Cloudflare WAF rate-limiting rule on `/api/auth/login` (the free plan includes one rule).
+  - Bot filtering: **test with the app before relying on it.** On the free plan, Bot Fight Mode's challenges can't be bypassed with WAF rules, and it can block non-browser clients such as the Immich app, Kuma and `immich-public-proxy`. If it does, use WAF managed rules and the AI-crawler block instead.
+  - Method: to be decided, either the user clicks through written steps or I apply them via a zone-scoped API token (open question).
+- [ ] **3. Public share host.**
+  - `share.<your-domain>` → an `immich-public-proxy` container (new compose file, pinned image, updated by Watchtower) → Immich on the internal Docker network. Add a Cloudflare Tunnel route.
+  - Immich Admin → Server settings → **External domain** = `https://share.<your-domain>`, so generated links use it.
+  - Verify: a test link (with expiry and password) opens in a logged-out browser on cellular. The login page and `/api/*` are **not** reachable through the share host. Add a Kuma monitor for the share host.
+  - Known limit: it's view and download only. Anyone contributing photos needs an account.
+- [ ] **4. Cloudflare Access on `photos.<your-domain>`.**
+  - Zero Trust → Access application for the hostname.
+  - Policy A: allow your email (and family emails as they join) with a one-time email code, session about 30 days.
+  - Policy B: Service Auth with **one service token per person**, non-expiring or multi-year, revoked when needed.
+  - **Before enabling:** add your token's headers to your phone's app, and to Kuma's "Immich (public)" monitor. Local-URL switching keeps working at home, because Access only covers the public hostname.
+  - Verify:
+    - An anonymous request gets Cloudflare's login page, not Immich.
+    - Phone uploads work off the home network, in the background too.
+    - Browser login works with the email code, and live updates (websockets) still work.
+    - Share links are unaffected.
+    - Kuma is green.
+- [ ] **5. Cleanup and docs.**
+  - Remove the PhotoPrism routes from the Caddyfile (`compose/Caddyfile` plus the live copy) and the Cloudflare tunnel, and remove the `PHOTOPRISM_*` variables (Phase 7).
+  - README: rewrite the Cloudflare and Caddy walkthrough (Phase 8), add the Access and share-host setup, and add a **family onboarding and offboarding checklist**.
+  - Update the runbook if new folders or containers need it. Record every command in the ops log.
 - [x] Review existing share links: none exist (0 in baseline)
+
+Risks:
+- The iOS app drops the headers on background uploads → step 1 catches it before anything is locked down.
+- Bot filtering blocks the app, Kuma or the share proxy → test it in step 2, and prefer the rate limit plus managed rules.
+- You lock out your own phone when Access goes live → headers go on first, and the LAN URL and Tailscale still work.
+- A leaked service token gets someone past Access → they still need an Immich login. Tokens are per person and revocable.
+- Access or the tunnel misbehaves → the LAN URL and Tailscale still reach Immich, and removing the Access application restores today's behavior.
 
 ## Pending recreate (apply after next NAS update/reboot)
 
@@ -203,7 +249,8 @@ Queued changes:
 
 ## Open questions
 
-- None. (Alert channel: resolved 2026-12-30, Pushover; see Decisions)
+- Phase 9 step 2: apply the edge filters by written click-through steps, or via a zone-scoped Cloudflare API token?
+- (Alert channel: resolved 2026-12-30, Pushover; see Decisions)
 
 ## Decisions
 
@@ -214,4 +261,5 @@ Queued changes:
 - 2026-12-30: Off-site backup explicitly out of scope
 - 2026-12-31: UGOS notification delivery (needs the UGREEN phone app as a "receiving source") deferred. The Healthchecks.io `raid` check covers array degradation, and SMART pre-failure warnings are an accepted gap for now
 - 2026-12-31: Don't recreate the SSD cache UGOS flagged as upgradable. Reuse that NVMe to mirror Volume 2 and move Immich thumbnails onto Volume 2 (Phase 6a). No read-write cache on a single SSD
+- 2026-12-31: Public access: Tailscale for family accounts is a non-starter. Leaning towards Cloudflare Access, with a public share host and edge filters (rate limit, bot filtering) regardless. A header test on the iOS app gates it, and public with stronger logins is the fallback (Phase 9, pending approval)
 - 2026-12-30: Single user today; friends & family accounts planned. NAS may become sole source of truth for some media (esp. video) → data-safety steps (backups before every upgrade, DB never auto-updated) are non-negotiable
