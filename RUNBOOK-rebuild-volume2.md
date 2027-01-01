@@ -110,6 +110,7 @@ docker exec immich_postgres psql -U postgres -d immich -tAc 'select count(*) fro
 - **Thumbnails:** Administration → Jobs → Generate Thumbnails → **Missing**.
 - **Healthchecks.io:** all three checks (`nas`, `immich-backup`, `raid`) get pings again within 10 minutes.
 - **Phone:** a new photo reaches Immich.
+- **Public hosts:** `https://share.<your-domain>/share/healthcheck` returns 200, and `https://photos.<your-domain>` asks for the Cloudflare sign-in. Tunnel routes, Access, service tokens and the rate limit all live in Cloudflare, so nothing there needs rebuilding.
 
 ### 8. Rebuild Uptime Kuma
 If `/volume1/photos/backups/config/uptime-kuma-*.tgz` exists, restore the newest one instead (`docker stop uptime_kuma`, extract it into `/volume2/scratch/`, `docker start uptime_kuma`) and skip the rest of this step.
@@ -118,6 +119,7 @@ Otherwise Kuma starts empty. Open `http://<nas>:3001` and **claim the admin acco
 Then:
 - Add the Pushover notification: the **nas-uptime-kuma** app token, priority High, "Default enabled" on.
 - Recreate the monitors listed in the README under "Updates, Monitoring & Alerts", each with 2 retries.
+- The "Immich (public)" monitor needs the `uptime-kuma` Access service token's headers. The secret is on the laptop in `~/.config/photo-stack/access-tokens/uptime-kuma.env`. If it's lost, create a new token in Zero Trust and add it to the "app service tokens" policy.
 
 ### 9. Laptop
 Nothing changes. `git push nas <branch>` keeps working because the NAS path is the same.

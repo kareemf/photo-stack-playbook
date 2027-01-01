@@ -11,10 +11,9 @@ services:
     environment:
       TS_NODE: "${TS_NODE}"
       PUBLIC_DOMAIN: "${PUBLIC_DOMAIN}"
+      PUBLIC_DOMAIN_REDIRECT: "${PUBLIC_DOMAIN_REDIRECT:-https://example.com/}"
       IMMICH_PUBLIC_DOMAIN: "${IMMICH_PUBLIC_DOMAIN}"
-      PHOTOPRISM_PUBLIC_DOMAIN: "${PHOTOPRISM_PUBLIC_DOMAIN}"
       IMMICH_UPSTREAM: "${IMMICH_UPSTREAM}"
-      PHOTOPRISM_UPSTREAM: "${PHOTOPRISM_UPSTREAM}"
     volumes:
       - "${CADDYFILE_TARGET:-./compose/Caddyfile}:/etc/caddy/Caddyfile:ro"
       # Tailscale certs directory on the host; certs named ${TS_NODE}.crt/.key

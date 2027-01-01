@@ -1,31 +1,10 @@
-# Landing domain (optional informational responses)
+# Bare domain: nothing is served here; visitors are sent to PUBLIC_DOMAIN_REDIRECT (.env).
+# 302 (temporary), so browsers don't cache it forever and it can be changed later.
 http://{$PUBLIC_DOMAIN} {
-	encode gzip zstd
-
-	handle_path /healthz {
-		respond "ok" 200
-	}
-
-	handle {
-		respond `
-		https://{$PHOTOPRISM_PUBLIC_DOMAIN}/
-		https://{$IMMICH_PUBLIC_DOMAIN}/
-		` 200
-	}
+	redir {$PUBLIC_DOMAIN_REDIRECT} 302
 }
 
-# PhotoPrism public entrypoint (dedicated subdomain)
-http://{$PHOTOPRISM_PUBLIC_DOMAIN} {
-	encode gzip zstd
-
-	reverse_proxy {env.PHOTOPRISM_UPSTREAM} {
-		header_up Host {http.request.host}
-		header_up X-Forwarded-Host {http.request.host}
-		header_up X-Forwarded-Proto https
-	}
-}
-
-# Immich public entrypoint (still requires own host)
+# Immich public entrypoint (photos.<your-domain>, behind Cloudflare Access)
 http://{$IMMICH_PUBLIC_DOMAIN} {
 	encode gzip zstd
 

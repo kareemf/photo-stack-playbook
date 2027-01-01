@@ -31,8 +31,10 @@ Run [Immich](https://immich.app) (a Google Photos analog for mobile photo upload
 ```mermaid
 graph TD
   A[Mobile Devices 📱] -->|Auto Upload: local URL on Wi-Fi| B(Immich)
-  A -->|Away: Cloudflare Tunnel or Tailscale| G(Caddy)
+  A -->|Away: Cloudflare Access + Tunnel, or Tailscale| G(Caddy)
   G --> B
+  V[Share-link viewers] -->|share host, no login| S(immich-public-proxy)
+  S --> B
   B -->|Read-only external library| C[/NAS: /photos/originals/]
   B -->|Uploads| U[/NAS: /photos/uploads/from-immich/]
   B -->|Daily DB dump| E[/uploads/from-immich/backups/]
@@ -44,6 +46,7 @@ graph TD
   subgraph "UGREEN DXP4800 Plus (Docker host)"
     B
     G
+    S
     W
     K
     H
@@ -59,11 +62,12 @@ graph TD
 | ----------------------- | ------------------------ | ----------------------------------------------- |
 | Auto uploads & sharing  | Immich                   | Mobile → NAS                                    |
 | Private access          | Tailscale                | Encrypted mesh VPN; disable node key expiry     |
-| Public sharing          | Cloudflare Tunnel + Caddy| HTTPS + custom domain, no port forwarding       |
+| Remote access (people)  | Cloudflare Tunnel + Access + Caddy | Email code (browser) or service token (app); no port forwarding |
+| Public share links      | immich-public-proxy      | `share.` host: share pages only, no login page or API |
 | DB backups              | Immich built-in          | Daily 02:00 → `<UPLOAD_LOCATION>/backups`       |
 | Patch/minor updates     | Watchtower (fork)        | Nightly 3AM; DBs opted out                      |
 | Major-version notices   | Diun                     | Notify-only                                     |
-| Service monitoring      | Uptime Kuma              | Containers + public URL → Pushover              |
+| Service monitoring      | Uptime Kuma              | Containers + public URLs → Pushover; dashboard via LAN/Tailscale |
 | Dead-man's switch       | Healthchecks.io          | NAS alive + backup freshness → Pushover/email   |
 
 ## 📂 Repository Structure
@@ -77,15 +81,17 @@ photo-stack/
 │   ├── tailscale.yml
 │   ├── watchtower.yml      # Watchtower + Diun
 │   ├── monitoring.yml      # heartbeat + Uptime Kuma
+│   ├── share.yml           # immich-public-proxy (public share host)
+│   ├── Caddyfile           # Caddy site config; deployed as a copy to CADDYFILE_TARGET
 │   └── diun/images.yml
 ├── scripts/
 │   ├── heartbeat.sh        # Healthchecks.io pings (tests in scripts/tests/)
 │   ├── setup_nas_mount.sh  # Mac host only
 │   └── ...
-├── Caddyfile.example
 ├── .env.example
 ├── OPS-LOG-2026-12.md      # command-by-command record of the Dec 2026 recovery
 ├── SPEC-2026-12-maintenance.md
+├── RUNBOOK-rebuild-volume2.md
 └── README.md
 ```
 
@@ -407,7 +413,9 @@ Copy it straight into the external library on the NAS, not through the Immich ap
 
 When on Wi-Fi, use a local device address instead of going through Cloudflare Tunnel. That eliminates Cloudflare's 100MB file transfer limit as a factor. In general, should just be faster since transfers stay on local network without a trip through the internet. 
 
-Use your `IMMICH_PUBLIC_DOMAIN` (e.g. https://immich.example.com) as the "External Network" URL and a local address for the Local Network URL (e.g. http://nas.local:2283)
+Use your `IMMICH_PUBLIC_DOMAIN` (e.g. https://photos.example.com) as the "External Network" URL and a local address for the Local Network URL (e.g. http://nas.local:2283).
+
+Because `photos.` is behind Cloudflare Access, the app also needs its service token: Settings → Advanced → **Custom proxy headers**, `CF-Access-Client-Id` and `CF-Access-Client-Secret` (see [Adding a family member](#adding-a-family-member)). Without them the app can't reach the server away from home. The headers are harmless on the LAN URL.
 
 !!! Note "Cloud flare Tunnel has a 100mb file limit"
 If you notice that movie backups are getting stuck and blocking other transfers, you're likely running into this file size issue. Switch to a local/direct connection that doesn't rely on tunneling.
@@ -493,422 +501,86 @@ For secure collaboration, grant Tailnet access to trusted family devices only.
 
 Note that you do not need to run the Caddy container if this is where you plan to stop.
 
-### Public Remote Access (Sharing with Non-Tailnet Users) + Custom Domains
+### Public access: Cloudflare Tunnel + Access + share host
 
-#### Choose your exposure model
-- **Cloudflare Tunnel** (no port-forwarding, works with custom domains `immich.example.com` / `prism.example.com`)
-  - No additional costs beyond domain registration
-- **Public DNS + Caddy (Let’s Encrypt)**: requires DNS control over `example.com` *and* ports 80/443 reachable from the internet.
-    - Additional cost of ~$5+ per month for a VPS 
-    - Additional security considerations if port-forwarding on home router
+Nothing on the home network is port-forwarded. Public traffic reaches the NAS only through an outbound **Cloudflare Tunnel** (`cloudflared`, `compose/cloudflare.yml`), and each public hostname has its own job:
 
-In either case, the end state should be 
-- `immich.example.come` and `prism.example.come` are globally accessible
-- Your home stack stays private behind Tailscale and/or Cloudflare
-- End‑to‑end encryption with TLS certificates
+| Hostname | Goes to | Who gets in |
+|---|---|---|
+| `photos.<your-domain>` | Caddy (`:8080`) → Immich | Only people who pass **Cloudflare Access**: an allowed email with a one-time code (browsers), or a per-person **service token** (phone apps, Kuma) |
+| `share.<your-domain>` | `immich-public-proxy` (`127.0.0.1:3000`) → Immich | Anyone with a share link. It serves share pages only; the login page and `/api/*` return 404 |
+| `<your-domain>` (bare) | Caddy → 302 redirect to `PUBLIC_DOMAIN_REDIRECT` | Nothing is served |
 
-#### Cloudflare Tunnel (Easiest)
+At home, the app uses the LAN URL and never touches Cloudflare; away from home, Tailscale reaches the NAS directly too. Access only guards the public hostname.
 
-Like Tailscale Funnel, [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/) keeps services private but reachable without port-forwarding or setting up a VPS. Unlike Funnel, it supports custom domains 
-
-**Benefits:**
-- No router port-forwarding required
-- No VPS costs (~$5/month savings vs DigitalOcean)
-- Cloudflare handles DDoS protection and TLS termination
-- Works on free tier
-
-**Requirements:**
-- Domain registered with Cloudflare. Partial CNAME setup [not supported on free tier](https://developers.cloudflare.com/dns/zone-setups/partial-setup/))
-- `cloudflared` daemon running on a machine (same host as Docker or separate)
-
-##### Configuration Options
-
-The setup varies based on two key decisions:
-
-| Decision            | Option A (Recommended) | Option B                    | Notes                       |
-| ------------------- | ---------------------- | --------------------------- | --------------------------- |
-| **TLS Termination** | Cloudflare handles TLS | Caddy handles TLS           | Option A is simpler         |
-| **Tunnel Location** | Same machine as Docker | Different machine (VPS/NAS) | Same machine = less latency |
-
-**Configuration Matrix:**
-
-| Scenario                               | Cloudflare Tunnel Target         | Caddyfile Domain Syntax        | X-Forwarded-Proto Header | Notes                |
-| -------------------------------------- | -------------------------------- | ------------------------------ | ------------------------ | -------------------- |
-| **Cloudflare TLS + Same Machine**      | `http://localhost:80`            | `http://{$PUBLIC_DOMAIN}`      | `https`                  | Recommended setup    |
-| **Cloudflare TLS + Different Machine** | `http://mac.tailnet.ts.net:80`   | `http://{$PUBLIC_DOMAIN}`      | `https`                  | Tunnel on VPS/laptop |
-| **Caddy TLS** (advanced)               | `https://mac.tailnet.ts.net:443` | `{$PUBLIC_DOMAIN}` (no prefix) | `{http.request.scheme}`  | Caddy manages certs  |
-
-##### Setup: Cloudflare TLS + Same Machine (Recommended)
-
-This setup assumes `cloudflared` runs on the same machine as your Docker containers.
-
-###### 1. Use the bundled Docker Compose service
-
-Use  `compose/cloudflare.yml` if you don’t want to `brew install cloudflare`
-
-Add `CLOUDFLARE_TUNNEL_TOKEN` to `.env`. The compose service already binds `${HOME}/.cloudflared` into `/home/nonroot/.cloudflared`, so `cloudflared` will find `cert.pem` there automatically after you run `tunnel login` once.
-
-Then
-
-```bash
-make cloudflare pull
+```mermaid
+graph LR
+  V[Share-link viewer] --> S[share.&lt;domain&gt;]
+  F[You / family: browser or app] --> P[photos.&lt;domain&gt;]
+  P --> CA{Cloudflare Access}
+  CA -->|email code or service token| T((Tunnel))
+  S --> T
+  T -->|:8080| C(Caddy) --> I(Immich)
+  T -->|:3000| IPP(immich-public-proxy) --> I
+  L[Phone on home Wi-Fi / Tailscale] -->|LAN URL :2283| I
 ```
 
-###### 2. Authenticate with Cloudflare
-
-Create the credentials directory and set proper permissions:
-
-**2a If Running On Mac**
-Create the default `CLOUDFLARE_CERTS_DIR`
-```bash
-mkdir -p ~/.cloudflared
-```
-
-Login
-
-```bash
-docker compose --env-file .env -f compose/cloudflare.yml run --rm cloudflare tunnel login
-```
-
-**2b If Running On NAS**
-On NAS (Synology or similar), you need to ensure the `nonroot` user (UID 65532) can write to the directory:
-
-```bash
-# On NAS - use the path from CLOUDFLARE_CERTS_DIR in your .env
-sudo mkdir -p /volume2/.cloudflared
-sudo chown 65532:65532 /volume2/.cloudflared
-sudo chmod 777 /volume2/.cloudflared
-```
-
-Then run the login command:
-
-```bash
-# On NAS
-docker compose --env-file .env -f compose/cloudflare.yml run --rm cloudflare tunnel login
-```
-
----
-
-This opens a browser for authentication and downloads credentials to the mounted directory.
-
-In either case, verify that you have a `cert.pem` file in your `CLOUDFLARE_CERTS_DIR` location
-
-Once logged in, you can manage the tunnel container with:
-
-```bash
-make cloudflare up     # start or restart the tunnel
-make cloudflare logs follow  # tail tunnel output
-make cloudflare down   # stop the tunnel
-```
-
-###### 3. Create a tunnel
-
-```bash
-docker compose --env-file .env -f compose/cloudflare.yml run --rm cloudflare tunnel create photos-tunnel
-```
-
-Note the tunnel ID shown in the output (e.g., `a1b2c3d4-e5f6-...`).
-
-###### 4. Configure DNS routing
-
-Setup through the web GUI or create `~/.cloudflared/config.yml`:
-
-!!! Note: localhost:80 vs other potential values
-  - If you are _not_ planning to run Caddy, you can tunnel directly to your application ports
-    - Immich: http://localhost:2283
-    - Photoprism: http://localhost:2342
-  - If you've changed `CADDY_HTTP_PORT` to a value besides `80`, e.g. if there's already a web server running on that port, use your CADDY_HTTP_PORT value, e.g.
-    - http://localhost:8080
-
-```yaml
-tunnel: photo-tunnel  # or use the tunnel ID
-credentials-file: /Users/YOUR_USERNAME/.cloudflared/TUNNEL_ID.json
-
-ingress:
-  # Route all public domains to Caddy on localhost:80
-  - hostname: example.com
-    service: http://localhost:80
-  - hostname: prism.example.com
-    service: http://localhost:80
-  - hostname: immich.example.com
-    service: http://localhost:80
-  # Catch-all rule (required)
-  - service: http_status:404
-```
-
-###### 5. Create DNS records
-
-```bash
-docker compose --env-file .env -f compose/cloudflare.yml run --rm cloudflare tunnel route dns photo-tunnel example.com
-docker compose --env-file .env -f compose/cloudflare.yml run --rm cloudflare tunnel route dns photo-tunnel prism.example.com
-docker compose --env-file .env -f compose/cloudflare.yml run --rm cloudflare tunnel route dns photo-tunnel immich.example.com
-```
-
-This creates CNAME records in Cloudflare DNS pointing to your tunnel.
-
-###### 6. Verify Caddyfile settings
-
-Ensure `compose/Caddyfile` uses `http://` prefix for public domains (already configured if using this repo):
-
-```caddy
-# ✅ Correct - prevents auto-redirect to HTTPS
-http://{$PUBLIC_DOMAIN} { ... }
-http://{$PHOTOPRISM_PUBLIC_DOMAIN} { ... }
-http://{$IMMICH_PUBLIC_DOMAIN} { ... }
-
-# ❌ Wrong - would cause redirect loops
-{$PUBLIC_DOMAIN} { ... }  # Caddy auto-redirects to HTTPS
-```
-
-And that `X-Forwarded-Proto` is set to `https` (not `{http.request.scheme}`):
-
-```caddy
-reverse_proxy {env.PHOTOPRISM_UPSTREAM} {
-  header_up X-Forwarded-Proto https  # ✅ Apps generate correct HTTPS URLs
-}
-```
-
-###### 7. Update .env
-
-Ensure these are set in `.env`:
-
-```bash
-PUBLIC_DOMAIN=example.com
-IMMICH_PUBLIC_DOMAIN=immich.example.com
-PHOTOPRISM_PUBLIC_DOMAIN=prism.example.com
-```
-
-###### 8. Start the tunnel
-
-Bring up the containerized daemon when you’re ready to serve traffic:
-
-```bash
-make cloudflare up
-```
-
-Use `make cloudflare logs` to monitor it and `make cloudflare down` to stop it.
-
-###### 9. Restart Caddy
-
-```bash
-make caddy down && make caddy up
-```
-
-###### 10. Verify
-
-- `https://example.com` → Caddy landing page
-- `https://prism.example.com` → PhotoPrism
-- `https://immich.example.com` → Immich
-
-How to Test Caddy is Working
-
-####### Test with the correct Host header (simulates what Cloudflare Tunnel sends):
-
-######## Test landing page
-```sh
-curl -H "Host: example.com" http://localhost
-```
-
-######## Test PhotoPrism route
-```sh
-curl -H "Host: prism.example.com" http://localhost
-```
-
-######## Test Immich route
-```sh
-curl -H "Host: immich.example.com" http://localhost
-```
-
-####### Test with your actual Tailscale hostname (if certs are set up):
-```sh
-curl -I https://desktop.tail349f91.ts.net
-```
-
-####### Once Cloudflare Tunnel is configured, test the actual public URLs:
-
-curl -I https://example.com
-curl -I https://prism.example.com
-curl -I https://immich.example.com
-
-###### Why This Design is Correct
-
-Cloudflare Tunnel sends requests to http://localhost:80 but preserves the original Host header (e.g., Host: prism.example.com).
-Caddy uses that Host header to match the correct block and route appropriately.
-
-So the 308 redirect you're seeing is actually expected behavior when accessing http://localhost directly
-
-##### Alternative: Cloudflare TLS + Different Machine
-
-If you want to run `cloudflared` on a different machine (e.g., a VPS or laptop):
-
-**Changes from above:**
-1. In `~/.cloudflared/config.yml`, replace `localhost` with your Tailscale hostname:
-   ```yaml
-   ingress:
-     - hostname: example.com
-       service: http://mac.tailnet.ts.net:80  # Use Tailscale address
-   ```
-
-2. Ensure Tailscale is running on both machines and they can communicate:
-   ```bash
-   ping mac.tailnet.ts.net
-   curl -I http://mac.tailnet.ts.net:80
-   ```
-
-**Trade-offs:**
-- ✅ Flexibility to move services
-- ❌ Extra network hop through Tailscale (slightly higher latency)
-
-##### Why These Settings?
-
-**Q: Why `http://` prefix in Caddyfile?**
-A: Without it, Caddy auto-redirects HTTP → HTTPS. But Cloudflare sends HTTP (it already terminated TLS), causing redirect loops.
-
-**Q: Why `X-Forwarded-Proto: https`?**
-A: PhotoPrism and Immich use this header to generate URLs. Without it, they'd generate `http://` links which fail.
-
-**Q: Why localhost vs Tailscale address?**
-A: If `cloudflared` runs on the same machine as Docker, `localhost` is faster (no Tailscale hop). Use Tailscale address only if tunnel runs elsewhere.
-
-**Q: Why keep ports 2283/2342 exposed?**
-A: Allows direct access within tailnet for troubleshooting and faster access when Caddy features aren't needed. Remove exposure for tighter security if preferred.
-
-#### Public DNS + Caddy (Let’s Encrypt)
-##### Prereqs (public DNS path)
-- Tailscale MagicDNS has been set up (`TS_NODE` in `.env`, e.g. `mac.tailnet.ts.net`)
-- DNS for a domain of your choose (e.g. example.com) is under your control
-- Router or cloud firewall forwards ports `80` & `443` to the host running Caddy
-
-This will go through setting up:
-- A **DigitalOcean Droplet**. Any other VPS of your choosing should work so long as you have root access
-- **Caddy** on the VPS to provide HTTPS your `A` records
-
-No home router port forwarding is needed; only the VPS is publicly exposed.
-
-!!! Note
-  This guide won't be perfect but should get you most of the way.
-
-##### 0. Create a DigitalOcean Droplet
-
-1) **Create Droplet**: 
-   1) Ubuntu 24.04 LTS (x86_64)
-   2) Basic / Regular Intel/AMD, 
-   3) Select the smallest plan (e.g., 1 vCPU / 512 MB RAM)
-
-2) **Region**: pick the closest to you (e.g., NYC/SFO/AMS).
-
-3) **Auth**: add your SSH key (recommended). Disable password login if you can.
-
-4) **Networking**: leave defaults; you’ll add DNS next
-
-5) **Post‑create**: note the Droplet public IP.
-
-##### 1. DNS
-- Create `A` (or `AAAA`) records pointing to your host’s public IP:
-  - `example.com`
-  - `immich.example.com`
-  - `prism.example.com`
-
-!!! Note
-   Keep the records **unproxied** if you later plan to put Cloudflare in front; issue certs first, then enable proxy.
-
-##### 2. Secure the VPS & Install Tailscale
-
-```bash
-# SSH into the Droplet
-ssh root@DROPLET_PUBLIC_IP
-
-# Update & basic hardening
-apt update && apt -y upgrade
-apt -y install ufw curl ca-certificates
-ufw allow OpenSSH
-ufw allow 80,443/tcp
-ufw --force enable
-
-# Install Tailscale and join your tailnet
-curl -fsSL https://tailscale.com/install.sh | sh
-tailscale up --ssh
-
-# Verify reachability to your home node
-ping -c1 mac.tailnet.ts.net || true
-curl -I http://mac.tailnet.ts.net:2283   # Immich
-curl -I http://mac.tailnet.ts.net:2342   # PhotoPrism
-```
-
-If curl fails, check Tailnet ACLs and that your home services are listening on those ports.
-
-##### 3. Certificates
-- For the Tailnet host (`${TS_NODE}` in .env), grab Tailscale Cert. Docs [Caddy certificates on Tailscale](https://tailscale.com/kb/1190/caddy-certificates#provide-non-root-users-with-access-to-fetch-certificate):
-
-  ```sh
-  chmod +x scripts/renew_tailscale_cert.sh
-  ./scripts/renew_tailscale_cert.sh
-  ```
-- For the public domain, Caddy will request Let’s Encrypt certificates automatically once DNS resolves and ports 80/443 reach the host (no additional command needed).
-- Optional: install launch agent for cert renewal
-  ```sh
-  chmod +x scripts/setup_renew_tailscale_cert_launch_agent.sh
-  ./scripts/setup_renew_tailscale_cert_launch_agent.sh
-  launchctl load ~/Library/LaunchAgents/com.user.tailscale-cert.plist
-  ```
-
-##### 4. Caddyfile + env
-- Copy/clone this repo on the droplet (or manually install Caddy and copy the Caddyfle)
-- Update `.env` to include
-  ```dotenv
-  PUBLIC_DOMAIN=example.com
-  IMMICH_PUBLIC_DOMAIN=immich.example.com
-  PHOTOPRISM_PUBLIC_DOMAIN=prism.example.com
-  ```
-- Update `PHOTOPRISM_UPSTREAM` and `IMMICH_UPSTREAM` in `.env` to point to the correct host, since they are no longer on the same machine as Caddy
-- Create the runtime file that Caddy mounts (`CADDY_CERTS_DIR` and `CADDYFILE_TARGET` in .env):
-  ```sh
-  mkdir -p ~/caddy/certs
-  cp Caddyfile.example ~/caddy/Caddyfile
-  ``` 
-- Optional: link to Caddyfile in the compose/ dir if you want it to be scooped up by the backup script. `compose/Caddyfile` is gitignored
-  ```sh
-  ln ~/caddy/Caddyfile compose/Caddyfile
-  ```
-
-##### 5. One-time Docker network (if running on the same machine)
-```sh
-docker network create photo_net
-```
-
-##### 6. Restart services
-```bash
-make immich down && make immich up && make immich logs follow
-make caddy pull   # optional: fetch latest image
-make caddy down && make caddy up && make caddy logs follow
-```
-
-##### 7. Verify
-- `https://prism.example.com/` → PhotoPrism (dedicated subdomain)
-- `https://immich.example.com/` → Immich (still requires its own host)
-
-#### Alternatives Considered/Explored
-##### Tailscale-only Stack with Custom Domains
-- Base Tailscale alone is not sufficient because 
-    - It doesn't support subdomains (i.e. immich.mac.tailnet.ts.net) on nodes
-    - Immich doesn't support subpaths (i.e. mac.tailnet.ts.net/immich), although Photoprism does
-- Tailscale Serve / Tunnel are not viable because 
-    - They only allow you to expose one service per node. We'd want at least two to directly expose both Immich and Photoprism
-    - Can't work around the one-service limitation by using Caddy as the single service that handles routing to the others because Tailscale Funnel doesn't support custom domains. Citations: 
-        - [🚀 Challenge: Tailscale Funnel with a Custom Domain + Nginx Proxy Manager. Mission Impossible? · NginxProxyManager nginx-proxy-manager](https://github.com/NginxProxyManager/nginx-proxy-manager/discussions/4743)
-        - [Funnel with own domain name?](https://www.reddit.com/r/Tailscale/comments/10t0rde/funnel_with_own_domain_name/)
-        - [FR: Allow custom domains for Tailscale Funnel](https://github.com/tailscale/tailscale/issues/11563) - still open at the time of writing this
-
-##### NearlyFreeSpeech.NET (NFSN) as the VPS for Caddy
-- NearlyFreeSpeech.Net (NFSN), as a shared/“jailed” VPS host, doesn’t offer enough control over the system to properly run Tailscale. Essentially, you can only use VPSs that enable root access
-
-##### Port-Fordwarding On Home Router Instead Of Running On A VPS 
-- You could always enable port forwarding of 80 and 443 on your home network, but that’s not worth the risks.
-- Pros: 
-    - No additional cost 
-    - No additional latency for internal service communication
-- Cons
-    - Increased attack surface area (as in, your whole home network) for vulnerabilities and DDOS
+#### Why this design
+- **Family never installs a VPN.** Account holders sign in with an emailed code in the browser, and the phone app carries a service token set once in its settings.
+- **Share-link viewers need nothing**, and never see Immich's login page or API: the share host only answers share URLs.
+- **Strangers can't reach Immich's login page at all**, so password guessing and pre-auth Immich bugs are off the table. Immich's own login and 2FA still apply behind Access.
+- **Everything is reversible:** deleting the Access application restores plain public access in a minute. LAN and Tailscale work regardless.
+
+#### Known limits
+- **Uploads over 100 MB fail through Cloudflare** (free-plan request limit; the Immich app doesn't chunk uploads yet). Large videos upload at home over the LAN URL, or over Tailscale. Revisit when Immich ships chunked uploads (on its roadmap).
+- **Sharing an original from the iOS app fails away from home** (found 2027-01-01, under investigation): the share sheet works on home Wi-Fi, and fails through Access. The likely cause is the app fetching the original without the custom headers. Workarounds: share at home, over Tailscale, or from Apple Photos; or send a share link instead.
+
+#### Set it up from scratch
+All of this is also possible through the Cloudflare API; see `OPS-LOG-2026-12.md` for the exact calls.
+
+1. **Tunnel.** Zero Trust → Networks → Tunnels → Create (cloudflared). Copy the token into `.env` as `CLOUDFLARE_TUNNEL_TOKEN`, then `make cloudflare up`. The tunnel is remotely managed: its routes live in Cloudflare, not in a local config file.
+2. **Routes** (the tunnel's Public hostnames; `cloudflared` uses host networking, so targets are `localhost`):
+   - `photos.<your-domain>` → `http://localhost:8080` (Caddy; `CADDY_HTTP_PORT`)
+   - `share.<your-domain>` → `http://localhost:3000` (share proxy)
+   - `<your-domain>` → `http://localhost:8080` (Caddy's redirect)
+3. **Caddy** (`compose/Caddyfile`, copied to `CADDYFILE_TARGET`; `make caddy up`). Site blocks use the `http://` prefix because Cloudflare already terminated TLS (without it Caddy would redirect to HTTPS and loop), and set `X-Forwarded-Proto https` so Immich generates `https://` links.
+4. **Share host.** Set `IMMICH_SHARE_PUBLIC_DOMAIN` in `.env`, `make share up`, then Immich → Administration → Settings → Server → **External domain** = `https://share.<your-domain>`, so new links use it.
+5. **Rate limit** (Security → WAF → Rate limiting rules; the free plan has one rule): block when more than 5 requests in 10 s per IP, for 10 s, on `(host photos AND path /api/auth/login) OR (host share AND path /share/unlock)`. Leave **Bot Fight Mode off**: it can challenge the app, Kuma and the share proxy, and can't be bypassed on the free plan.
+6. **Access** (Zero Trust):
+   1. A team name (chosen when Zero Trust is first opened; it becomes `<team>.cloudflareaccess.com`) and the **One-time PIN** login method (on by default for new teams).
+   2. Access → Service credentials → **Service tokens**: one per person's phone, plus one for Uptime Kuma. Cloudflare shows the secret once; store it (e.g. `~/.config/photo-stack/access-tokens/<name>.env`, mode 600).
+   3. Access → **Policies** (reusable): "app service tokens" (action **Service Auth**, include each token) and "people" (action **Allow**, include each email, session 30 days).
+   4. **Before the next step**, put the headers `CF-Access-Client-Id` / `CF-Access-Client-Secret` in each phone's Immich app (Settings → Advanced → Custom proxy headers) and in Kuma's "Immich (public)" monitor (Headers, as JSON).
+   5. Access → Applications → **Self-hosted** for `photos.<your-domain>` only (not `share.`), with both policies. Leave browser-rendered SSH/VNC off. **Creating the application is the on-switch**; it has no disabled state.
+7. **Verify:** anonymous `curl -sI https://photos.<your-domain>/api/server/ping` → 302 to `<team>.cloudflareaccess.com`; the same with the token headers → 200; `https://share.<your-domain>/share/healthcheck` → 200; `https://share.<your-domain>/api/server/ping` → 404.
+
+**Rollback:** delete the Access application. Tokens and policies can stay; they do nothing on their own.
+
+#### Share links
+- Create them in the web app (album or selection → Share → **Create link**), or the app's link action. The app's plain **Share** button sends files, not links.
+- Set an **expiry** and a **password** for anything that leaves the family.
+- **"Show metadata"** (on by default) shows EXIF including **GPS location**, and **"Allow download"** hands out the original file, GPS included. Turn both off for links to people outside the family.
+- Review or revoke links in Sharing → Shared links.
+
+#### Adding a family member
+1. **Immich:** Administration → Users → create their account (they set a password and, ideally, 2FA).
+2. **Access, browser:** add their email to the "people" policy.
+3. **Access, phone:** create a service token named for them (`immich-app-<name>`), add it to the "app service tokens" policy, and save its secret to your token folder.
+4. **Their phone:** Immich app → server `https://photos.<your-domain>`, then Settings → Advanced → Custom proxy headers with their token's two headers. Send the secret through a private channel (e.g. a password manager share), not a group chat.
+5. **Check:** they can browse off Wi-Fi, and a small photo uploads. Remind them videos over 100 MB upload only at your home or over Tailscale.
+
+#### Removing a family member (or a lost phone)
+1. **Revoke their service token** (Access → Service credentials). The app is locked out immediately; nothing else changes for anyone else.
+2. **Remove their email** from the "people" policy, then revoke their active sessions (Zero Trust → Users, or the application's sessions).
+3. **Immich:** disable or delete their account (Administration → Users); deleting removes their uploads after the trash period, so export first if needed.
+4. A lost phone of your own: steps 1–2 for your token, create a new token, and put it on the new phone.
+
+#### Alternatives considered
+- **Tailscale for everyone:** best security, but asking non-technical family to install and stay signed in to a VPN is a non-starter; share-link viewers couldn't use it at all.
+- **Public, hardened (no Access):** rate limits, 2FA and updates, but Immich's login page and API stay exposed to the internet.
+- **VPS + Caddy with Let's Encrypt, or router port-forwarding:** a monthly cost or a much larger attack surface, for no gain over the tunnel.
+- **Tailscale Funnel:** no custom domains, one service per node.
+- **Publishing Uptime Kuma** (`uptime.<your-domain>`): declined; Pushover already reaches you anywhere, Healthchecks.io is the outside view when the NAS is down, and Kuma mounts the Docker socket. Use Tailscale for its dashboard.
 
 ### NAS SSH hardening
 
