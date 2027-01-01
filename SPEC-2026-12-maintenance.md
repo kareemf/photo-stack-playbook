@@ -177,6 +177,8 @@ Steps (each state change announced first; production untouched until step 4):
   - Temporary hostname `photos-test.<your-domain>` → the same Immich through the tunnel. It's gated by a Caddy rule that rejects requests without a secret header (or by Access with a service token). It logs every rejection.
   - Your phone points its external URL at the test hostname, with the header(s) added and automatic local-URL switching **off**, so every request goes through the gate.
   - Test cases: app open; app in the background or phone locked; after a phone restart; on cellular. Run it for about a day, because iOS schedules background uploads itself.
+  - Extra case: **a video over 100 MB.** Cloudflare's free plan limits a single request to 100 MB, so this shows whether large videos can upload off the home network at all (relevant to family accounts however Phase 9 ends).
+  - Progress (2026-12-31): the Caddy gate is deployed on the NAS (branch `phase-9-public-access`). Locally: no header or a wrong header → 403, the right header → 200, production host unchanged, and the secret is stripped from the logs. Next (user): the tunnel route for `photos-test`, then the phone settings
   - **Pass:** uploads arrive in all four cases, and no request was rejected for a missing header. **Fail:** stop here and revisit the fallback. Steps 2 and 3 still apply.
   - Afterwards: remove the test hostname and the Caddy rule, and restore the phone's settings.
 - [ ] **2. Edge filters** (independent of the rest; can go first).
