@@ -209,7 +209,7 @@ Steps (each state change announced first; production untouched until step 4):
     - Share links are unaffected.
     - Kuma is green.
 - [ ] **5. Cleanup and docs.**
-  - Delete the stale `photos-mac` tunnel (offline since the move to the NAS) and its `immich.` and `prismm.` DNS records (ask first).
+  - [x] Delete the stale `photos-mac` tunnel and its `immich.` and `prismm.` DNS records (user approved; done 2027-01-01 via the API).
   - Replace the apex-domain landing page, which lists the app URLs, with a plain 404 (or remove the route).
   - Remove the PhotoPrism routes from the Caddyfile (`compose/Caddyfile` plus the live copy) and the Cloudflare tunnel, and remove the `PHOTOPRISM_*` variables (Phase 7).
   - README: rewrite the Cloudflare and Caddy walkthrough (Phase 8), add the Access and share-host setup, and add a **family onboarding and offboarding checklist**.
