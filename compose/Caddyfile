@@ -36,42 +36,6 @@ http://{$IMMICH_PUBLIC_DOMAIN} {
 	}
 }
 
-# TEMPORARY (Phase 9 step 1, header test). Remove after the test.
-# Same Immich, but a request without the secret header gets a 403. Every request is logged
-# (docker logs caddy), with the secret and other credentials stripped from the log.
-# Unset IMMICH_TEST_PUBLIC_DOMAIN → the site answers only for photos-test.invalid (never reachable).
-http://{$IMMICH_TEST_PUBLIC_DOMAIN} {
-	encode gzip zstd
-
-	log {
-		output stdout
-		format filter {
-			wrap json
-			fields {
-				request>headers>X-Photostack-Test delete
-				request>headers>Authorization delete
-				request>headers>Cookie delete
-				request>headers>X-Api-Key delete
-				request>headers>X-Immich-User-Token delete
-				request>headers>X-Immich-Session-Token delete
-			}
-		}
-	}
-
-	@missing_header not header X-Photostack-Test {$PHOTOSTACK_TEST_HEADER}
-	handle @missing_header {
-		respond "Missing test header" 403
-	}
-
-	handle {
-		reverse_proxy {env.IMMICH_UPSTREAM} {
-			header_up Host {http.request.host}
-			header_up X-Forwarded-Host {http.request.host}
-			header_up X-Forwarded-Proto https
-		}
-	}
-}
-
 # Tailscale entrypoint using MagicDNS + certs
 # {$TS_NODE} {
 # 	tls /etc/certs/{$TS_NODE}.crt /etc/certs/{$TS_NODE}.key
