@@ -533,7 +533,7 @@ graph LR
 
 #### Known limits
 - **Uploads over 100 MB fail through Cloudflare** (free-plan request limit; the Immich app doesn't chunk uploads yet). Large videos upload at home over the LAN URL, or over Tailscale. Revisit when Immich ships chunked uploads (on its roadmap).
-- **Sharing an original from the iOS app fails away from home** (found 2027-01-01, under investigation): the share sheet works on home Wi-Fi, and fails through Access. The likely cause is the app fetching the original without the custom headers. Workarounds: share at home, over Tailscale, or from Apple Photos; or send a share link instead.
+- **Sharing an original from the iOS app fails away from home** (found 2027-01-01; accepted for now, investigation is a follow-up in the spec). The share sheet works on home Wi-Fi and fails through Access; the likely cause is the app fetching the original without the custom headers, and NAS-only video playback may be affected the same way. **Workaround: use the app on home Wi-Fi or over Tailscale**, share from Apple Photos, or send a share link. This matters most for family, who have neither, so resolve it before onboarding them.
 
 #### Set it up from scratch
 All of this is also possible through the Cloudflare API; see `OPS-LOG-2026-12.md` for the exact calls.
@@ -568,6 +568,8 @@ All of this is also possible through the Cloudflare API; see `OPS-LOG-2026-12.md
 3. **Access, phone:** create a service token named for them (`immich-app-<name>`), add it to the "app service tokens" policy, and save its secret to your token folder.
 4. **Their phone:** Immich app → server `https://photos.<your-domain>`, then Settings → Advanced → Custom proxy headers with their token's two headers. Send the secret through a private channel (e.g. a password manager share), not a group chat.
 5. **Check:** they can browse off Wi-Fi, and a small photo uploads. Remind them videos over 100 MB upload only at your home or over Tailscale.
+
+> ⚠️ Until the app-through-Access media gap is resolved (see Known limits), family members away from your LAN can't share originals from the app, and may not be able to play videos that aren't on their phone.
 
 #### Removing a family member (or a lost phone)
 1. **Revoke their service token** (Access → Service credentials). The app is locked out immediately; nothing else changes for anyone else.

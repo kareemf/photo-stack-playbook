@@ -214,7 +214,7 @@ Steps (each state change announced first; production untouched until step 4):
   - [x] PhotoPrism routes and `PHOTOPRISM_*` variables removed (repo, live Caddyfile, NAS `.env`); stale `Caddyfile.example` deleted. Done 2027-01-01.
   - [x] README: public-access section rewritten (Tunnel + Access + share host, known limits, setup from scratch, share-link privacy, family onboarding and offboarding, alternatives). Done 2027-01-01.
   - [x] Runbook: public-host check and the Kuma token note added. Done 2027-01-01.
-  - [ ] **Open issue:** sharing an original from the iOS app fails through Access (works on home Wi-Fi). Diagnose from the Access logs (token needs Access: Audit Logs → Read), and test a NAS-only video on cellular.
+  - [x] ~~Open issue~~ **Accepted 2027-01-01 (user):** sharing an original from the iOS app fails through Access (works on home Wi-Fi). Workaround: home Wi-Fi or Tailscale. Diagnosis moved to Follow-ups.
   - [ ] Confirm a background upload off-LAN; check the Access logs after a day or two.
   - [ ] User: revoke the Cloudflare API token when done (expires 2027-01-09 anyway).
   - Optional hardening (backlog, not scheduled): a Docker socket proxy in front of Uptime Kuma (list/inspect containers only). Matters only if Kuma is ever exposed beyond the LAN and tailnet.
@@ -257,6 +257,11 @@ Queued changes:
 - Anything stateful must have volumes before auto-update is allowed (Tailscale did; its outage was key expiry, not Watchtower)
 - Silent credential expiry (Tailscale node keys, Cloudflare tokens) is a failure class: disable expiry where appropriate and alert on login state
 
+## Follow-ups (after this maintenance)
+
+- **App media through Access:** find which requests the iOS app sends without the custom headers (Access logs: token needs Access: Audit Logs → Read; reproduce a share and a NAS-only video on cellular). Options then: a narrowly scoped Access bypass for those paths (Immich still requires its own auth), an upstream Immich issue, or Tailscale for family. **Do before onboarding family.**
+- **Optional:** Docker socket proxy in front of Uptime Kuma (only matters if Kuma is ever exposed beyond the LAN and tailnet).
+
 ## Out of scope
 
 - Off-site backup of originals
@@ -268,6 +273,8 @@ Queued changes:
 - (Alert channel: resolved 2026-12-30, Pushover; see Decisions)
 
 ## Decisions
+
+- 2027-01-01: **Accept the app-through-Access media gap for now.** Sharing an original from the iOS app fails through Access (and NAS-only video playback may too); it works on the LAN URL and over Tailscale, which is the workaround. Fine for the owner; revisit before onboarding family, who have neither. Investigation is a follow-up.
 
 - 2027-01-01: **No public `uptime.<your-domain>` for Kuma.** Its dashboard is reached away from home over Tailscale. Reasons: Pushover alerts already reach the phone anywhere; Healthchecks.io is the outside view when the NAS is down (a public Kuma page would be down too); and Kuma mounts the Docker socket, so exposing it would also need a socket proxy. README updated.
 
