@@ -274,6 +274,8 @@ Queued changes:
 
 ## Decisions
 
+- 2027-01-01: **UGOS firewall stays off.** It adds little here: the router has no port forwards or UPnP, public traffic arrives only through the outbound Cloudflare Tunnel, SSH is key-only, and Docker-published ports likely bypass the UGOS rules anyway. Turning it on adds lockout risk for little gain. Revisit if the NAS ever gets a port forward or joins an untrusted network.
+
 - 2027-01-01: **Accept the app-through-Access media gap for now.** Sharing an original from the iOS app fails through Access (and NAS-only video playback may too); it works on the LAN URL and over Tailscale, which is the workaround. Fine for the owner; revisit before onboarding family, who have neither. Investigation is a follow-up.
 
 - 2027-01-01: **No public `uptime.<your-domain>` for Kuma.** Its dashboard is reached away from home over Tailscale. Reasons: Pushover alerts already reach the phone anywhere; Healthchecks.io is the outside view when the NAS is down (a public Kuma page would be down too); and Kuma mounts the Docker socket, so exposing it would also need a socket proxy. README updated.
