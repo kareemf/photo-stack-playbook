@@ -192,7 +192,7 @@ Steps (each state change announced first; production untouched until step 4):
   - A Cloudflare WAF rate-limiting rule on `/api/auth/login` (the free plan includes one rule).
   - Bot filtering: **test with the app before relying on it.** On the free plan, Bot Fight Mode's challenges can't be bypassed with WAF rules, and it can block non-browser clients such as the Immich app, Kuma and `immich-public-proxy`. If it does, use WAF managed rules and the AI-crawler block instead.
   - Method: decided 2027-01-01, the Cloudflare API with a 7-day token (user's choice).
-- [ ] **3. Public share host.** Progress (2027-01-01): `compose/share.yml` deployed (`immich_public_proxy`, `alangrainger/immich-public-proxy:4`, read-only, no capabilities, published on `127.0.0.1:3000` only). Verified locally: healthcheck 200; `/api/server/ping`, `/auth/login` and `/` all 404; not reachable from the LAN IP. Tunnel route `share.<your-domain>` → `http://localhost:3000` and its DNS record added via the API 2027-01-01; from the internet, `/share/healthcheck` is 200 and `/`, `/auth/login`, `/api/server/ping`, `/api/auth/login` are 404. Remaining (user): the External domain setting, an end-to-end test link, a Kuma monitor
+- [ ] **3. Public share host.** Progress (2027-01-01): `compose/share.yml` deployed (`immich_public_proxy`, `alangrainger/immich-public-proxy:4`, read-only, no capabilities, published on `127.0.0.1:3000` only). Verified locally: healthcheck 200; `/api/server/ping`, `/auth/login` and `/` all 404; not reachable from the LAN IP. Tunnel route `share.<your-domain>` → `http://localhost:3000` and its DNS record added via the API 2027-01-01; from the internet, `/share/healthcheck` is 200 and `/`, `/auth/login`, `/api/server/ping`, `/api/auth/login` are 404. External domain set and the Kuma monitor "Immich - Share (public)" added (user; both confirmed 2027-01-01). Remaining (user): an end-to-end test link (no share links exist yet)
   - `share.<your-domain>` → an `immich-public-proxy` container (new compose file, pinned image, updated by Watchtower) → Immich on the internal Docker network. Add a Cloudflare Tunnel route.
   - Immich Admin → Server settings → **External domain** = `https://share.<your-domain>`, so generated links use it.
   - Verify: a test link (with expiry and password) opens in a logged-out browser on cellular. The login page and `/api/*` are **not** reachable through the share host. Add a Kuma monitor for the share host.
@@ -214,6 +214,7 @@ Steps (each state change announced first; production untouched until step 4):
   - Remove the PhotoPrism routes from the Caddyfile (`compose/Caddyfile` plus the live copy) and the Cloudflare tunnel, and remove the `PHOTOPRISM_*` variables (Phase 7).
   - README: rewrite the Cloudflare and Caddy walkthrough (Phase 8), add the Access and share-host setup, and add a **family onboarding and offboarding checklist**.
   - Update the runbook if new folders or containers need it. Record every command in the ops log.
+  - Optional hardening (backlog, not scheduled): a Docker socket proxy in front of Uptime Kuma (list/inspect containers only). Matters only if Kuma is ever exposed beyond the LAN and tailnet.
 - [x] Review existing share links: none exist (0 in baseline)
 
 Risks:
@@ -264,6 +265,8 @@ Queued changes:
 - (Alert channel: resolved 2026-12-30, Pushover; see Decisions)
 
 ## Decisions
+
+- 2027-01-01: **No public `uptime.<your-domain>` for Kuma.** Its dashboard is reached away from home over Tailscale. Reasons: Pushover alerts already reach the phone anywhere; Healthchecks.io is the outside view when the NAS is down (a public Kuma page would be down too); and Kuma mounts the Docker socket, so exposing it would also need a socket proxy. README updated.
 
 - 2026-12-30: PhotoPrism retired (unused; multi-library friction). Immich is the sole photo interface
 - 2026-12-30: Cloudflare Access work moved to the final phase

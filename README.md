@@ -297,7 +297,8 @@ All alerts go to **Pushover**, one Pushover application per sender so each shows
 - **Diun** watches the Immich repo and pushes when a new **major** (`vN.0.0`) appears. It changes nothing. See [Upgrading Immich across major versions](#upgrading-immich-across-major-versions).
 
 **Monitoring** (`make monitoring up`, `compose/monitoring.yml`)
-- **Uptime Kuma** (http://<nas>:3001) checks the containers' health and loads the public URL through Cloudflare, and pushes on failure. ⚠️ Claim the admin account immediately after the first start, because anyone on the LAN can.
+- **Uptime Kuma** (http://<nas>:3001) checks the containers' health and loads the public URLs through Cloudflare, and pushes on failure. ⚠️ Claim the admin account immediately after the first start, because anyone on the LAN can.
+  - **Away from home:** open the dashboard over Tailscale, at `http://<tailscale-node>:3001` (MagicDNS name, e.g. `http://nas:3001`). It's deliberately **not** published on a public hostname: Pushover alerts already reach you anywhere, Healthchecks.io is the outside view when the NAS itself is down, and Kuma has the Docker socket mounted, so a compromised Kuma would control the NAS.
 
   <details><summary>Uptime Kuma setup</summary>
 
@@ -309,7 +310,8 @@ All alerts go to **Pushover**, one Pushover application per sender so each shows
      | Name | Type | Target | Interval |
      |---|---|---|---|
      | Immich API (internal) | HTTP(s) | `http://immich_server:2283/api/server/ping` | 60s |
-     | Immich (public) | HTTP(s) | `https://<public-domain>/api/server/ping` | 300s |
+     | Immich (public) | HTTP(s) | `https://photos.<your-domain>/api/server/ping`, with Headers `{"CF-Access-Client-Id":"…","CF-Access-Client-Secret":"…"}` from the `uptime-kuma` Access service token | 300s |
+     | Immich - Share (public) | HTTP(s) | `https://share.<your-domain>/share/healthcheck` (the share proxy pings Immich internally; `/api/*` is 404 there by design) | 300s |
      | immich_server / immich_postgres / immich_redis | Docker Container | container name, host `nas` | 60s |
      | immich_machine_learning | Docker Container | `immich_machine_learning` | 120s |
      | cloudflared / caddy | Docker Container | container name | 60s |
