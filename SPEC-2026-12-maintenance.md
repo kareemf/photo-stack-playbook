@@ -173,7 +173,7 @@ Risks:
 - **Account holders** give you their email address and hand over their phone once for about 2 minutes. You create their Immich account and a per-person Cloudflare service token. On the phone: the Immich app, the server URL, two custom headers (`CF-Access-Client-Id`, `CF-Access-Client-Secret`) and their login. In browsers they get a Cloudflare email code (session about 30 days), then the Immich login. To offboard or handle a lost phone: revoke their token and their Immich sessions.
 
 Steps (each state change announced first; production untouched until step 4):
-- [ ] **1. Header test (go/no-go).** Does the iOS app send custom headers on *every* request, including background uploads?
+- [x] **1. Header test (go/no-go).** **Closed 2027-01-01: go.** The open-app cases and upload headers passed. The user chose not to spend time on the locked-phone and restart cases, because Access is reversible in a minute and the Access logs will show any request sent without the header during normal use Does the iOS app send custom headers on *every* request, including background uploads?
   - Temporary hostname `photos-test.<your-domain>` → the same Immich through the tunnel. It's gated by a Caddy rule that rejects requests without a secret header (or by Access with a service token). It logs every rejection.
   - Your phone points its external URL at the test hostname, with the header(s) added and automatic local-URL switching **off**, so every request goes through the gate.
   - Test cases: app open; app in the background or phone locked; after a phone restart; on cellular. Run it for about a day, because iOS schedules background uploads itself.
@@ -192,7 +192,7 @@ Steps (each state change announced first; production untouched until step 4):
   - A Cloudflare WAF rate-limiting rule on `/api/auth/login` (the free plan includes one rule).
   - Bot filtering: **test with the app before relying on it.** On the free plan, Bot Fight Mode's challenges can't be bypassed with WAF rules, and it can block non-browser clients such as the Immich app, Kuma and `immich-public-proxy`. If it does, use WAF managed rules and the AI-crawler block instead.
   - Method: to be decided, either the user clicks through written steps or I apply them via a zone-scoped API token (open question).
-- [ ] **3. Public share host.**
+- [ ] **3. Public share host.** Progress (2027-01-01): `compose/share.yml` deployed (`immich_public_proxy`, `alangrainger/immich-public-proxy:4`, read-only, no capabilities, published on `127.0.0.1:3000` only). Verified locally: healthcheck 200; `/api/server/ping`, `/auth/login` and `/` all 404; not reachable from the LAN IP. Remaining: the tunnel route, the External domain setting, an end-to-end test link, a Kuma monitor
   - `share.<your-domain>` → an `immich-public-proxy` container (new compose file, pinned image, updated by Watchtower) → Immich on the internal Docker network. Add a Cloudflare Tunnel route.
   - Immich Admin → Server settings → **External domain** = `https://share.<your-domain>`, so generated links use it.
   - Verify: a test link (with expiry and password) opens in a logged-out browser on cellular. The login page and `/api/*` are **not** reachable through the share host. Add a Kuma monitor for the share host.
