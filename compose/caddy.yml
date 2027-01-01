@@ -15,6 +15,9 @@ services:
       PHOTOPRISM_PUBLIC_DOMAIN: "${PHOTOPRISM_PUBLIC_DOMAIN}"
       IMMICH_UPSTREAM: "${IMMICH_UPSTREAM}"
       PHOTOPRISM_UPSTREAM: "${PHOTOPRISM_UPSTREAM}"
+      # TEMPORARY (Phase 9 step 1, header test): remove with the test site block in the Caddyfile
+      IMMICH_TEST_PUBLIC_DOMAIN: "${IMMICH_TEST_PUBLIC_DOMAIN:-photos-test.invalid}"
+      PHOTOSTACK_TEST_HEADER: "${PHOTOSTACK_TEST_HEADER:-unset}"
     volumes:
       - "${CADDYFILE_TARGET:-./compose/Caddyfile}:/etc/caddy/Caddyfile:ro"
       # Tailscale certs directory on the host; certs named ${TS_NODE}.crt/.key
