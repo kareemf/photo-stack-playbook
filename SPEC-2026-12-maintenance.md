@@ -188,11 +188,11 @@ Steps (each state change announced first; production untouched until step 4):
     **Decided 2027-01-01: (a), accept it.** The limit already applies today, with or without Access. Revisit when Immich ships chunked uploads, which are on its roadmap
   - **Pass:** uploads arrive in all four cases, and no request was rejected for a missing header. **Fail:** stop here and revisit the fallback. Steps 2 and 3 still apply.
   - Afterwards: remove the test hostname and the Caddy rule, and restore the phone's settings.
-- [ ] **2. Edge filters** (independent of the rest; can go first).
+- [x] **2. Edge filters.** Done 2027-01-01 via the API: one rate-limit rule (block when more than 5 requests in 10 s per IP, for 10 s) on `photos` `/api/auth/login` and `share` `/share/unlock`. Tested: attempts 6–8 got 429, the block cleared after the cooldown, and other requests were unaffected. Bot Fight Mode left off (it can block the app; Access makes it unnecessary).
   - A Cloudflare WAF rate-limiting rule on `/api/auth/login` (the free plan includes one rule).
   - Bot filtering: **test with the app before relying on it.** On the free plan, Bot Fight Mode's challenges can't be bypassed with WAF rules, and it can block non-browser clients such as the Immich app, Kuma and `immich-public-proxy`. If it does, use WAF managed rules and the AI-crawler block instead.
-  - Method: to be decided, either the user clicks through written steps or I apply them via a zone-scoped API token (open question).
-- [ ] **3. Public share host.** Progress (2027-01-01): `compose/share.yml` deployed (`immich_public_proxy`, `alangrainger/immich-public-proxy:4`, read-only, no capabilities, published on `127.0.0.1:3000` only). Verified locally: healthcheck 200; `/api/server/ping`, `/auth/login` and `/` all 404; not reachable from the LAN IP. Remaining: the tunnel route, the External domain setting, an end-to-end test link, a Kuma monitor
+  - Method: decided 2027-01-01, the Cloudflare API with a 7-day token (user's choice).
+- [ ] **3. Public share host.** Progress (2027-01-01): `compose/share.yml` deployed (`immich_public_proxy`, `alangrainger/immich-public-proxy:4`, read-only, no capabilities, published on `127.0.0.1:3000` only). Verified locally: healthcheck 200; `/api/server/ping`, `/auth/login` and `/` all 404; not reachable from the LAN IP. Tunnel route `share.<your-domain>` → `http://localhost:3000` and its DNS record added via the API 2027-01-01; from the internet, `/share/healthcheck` is 200 and `/`, `/auth/login`, `/api/server/ping`, `/api/auth/login` are 404. Remaining (user): the External domain setting, an end-to-end test link, a Kuma monitor
   - `share.<your-domain>` → an `immich-public-proxy` container (new compose file, pinned image, updated by Watchtower) → Immich on the internal Docker network. Add a Cloudflare Tunnel route.
   - Immich Admin → Server settings → **External domain** = `https://share.<your-domain>`, so generated links use it.
   - Verify: a test link (with expiry and password) opens in a logged-out browser on cellular. The login page and `/api/*` are **not** reachable through the share host. Add a Kuma monitor for the share host.
@@ -209,6 +209,8 @@ Steps (each state change announced first; production untouched until step 4):
     - Share links are unaffected.
     - Kuma is green.
 - [ ] **5. Cleanup and docs.**
+  - Delete the stale `photos-mac` tunnel (offline since the move to the NAS) and its `immich.` and `prismm.` DNS records (ask first).
+  - Replace the apex-domain landing page, which lists the app URLs, with a plain 404 (or remove the route).
   - Remove the PhotoPrism routes from the Caddyfile (`compose/Caddyfile` plus the live copy) and the Cloudflare tunnel, and remove the `PHOTOPRISM_*` variables (Phase 7).
   - README: rewrite the Cloudflare and Caddy walkthrough (Phase 8), add the Access and share-host setup, and add a **family onboarding and offboarding checklist**.
   - Update the runbook if new folders or containers need it. Record every command in the ops log.
@@ -258,7 +260,7 @@ Queued changes:
 
 ## Open questions
 
-- Phase 9 step 2: apply the edge filters by written click-through steps, or via a zone-scoped Cloudflare API token?
+- (Phase 9 Cloudflare changes: resolved 2027-01-01, the API with a 7-day token)
 - (Alert channel: resolved 2026-12-30, Pushover; see Decisions)
 
 ## Decisions
