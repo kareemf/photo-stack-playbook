@@ -1,0 +1,38 @@
+# Public share host: Immich Public Proxy (https://github.com/alangrainger/immich-public-proxy)
+#
+# Serves ONLY Immich share links (/share/<key>, /s/<slug>) to people without accounts.
+# It needs no Immich API key and has no access to Immich's login page or general API.
+# Cloudflare Tunnel route: share.<your-domain> → http://localhost:3000 (cloudflared uses host networking).
+# Bound to 127.0.0.1, so other devices on the home network can't reach it directly.
+# In Immich: Administration → Settings → Server → External domain = https://share.<your-domain>,
+# so share links Immich creates point here.
+name: photostack
+
+services:
+  immich-public-proxy:
+    container_name: immich_public_proxy
+    image: alangrainger/immich-public-proxy:4   # major pinned; Watchtower applies minor/patch updates
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3000:3000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges
+    environment:
+      IMMICH_URL: http://immich_server:2283
+      PUBLIC_BASE_URL: "https://${IMMICH_SHARE_PUBLIC_DOMAIN:?set IMMICH_SHARE_PUBLIC_DOMAIN in .env}"
+      # trustProxy 1: one proxy (cloudflared) in front, so per-visitor limits see the real client IP.
+      # allowDownload 1: follow each share's "allow download" setting in Immich.
+      # showHomePage false: no landing page at the bare domain.
+      CONFIG: '{"ipp":{"trustProxy":1,"allowDownload":1,"showHomePage":false}}'
+    healthcheck:
+      test: curl -sf -m 4 http://localhost:3000/share/healthcheck -o /dev/null || exit 1
+      start_period: 10s
+      timeout: 5s
+
+networks:
+  default:
+    name: photo_net
+    external: true
