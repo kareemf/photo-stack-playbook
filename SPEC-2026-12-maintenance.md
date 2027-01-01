@@ -29,7 +29,7 @@ Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 - [x] Phone app backs up new photos to Immich; a test photo appears within minutes (sync restored 2026-12-30; test capture `IMG_2428.MOV` on 2026-12-31 appeared within minutes)
 - [x] Immich on v4.0.1 (pinned to `v4` major), DB on supported Postgres/VectorChord, no data loss (asset counts match pre-upgrade): PG 19.0 + vchord 1.5.0, counts identical
 - [x] All containers on current images; no restart loops; NAS on latest UGOS (2026-12-30: 0 restarts across 11 containers; Watchtower monitor-only run found no newer images; UGOS updated per user)
-- [ ] Immich UI/API not reachable by the public without passing Cloudflare Access; existing public share links still work for non-account holders
+- [x] Immich UI/API not reachable by the public without passing Cloudflare Access; existing public share links still work for non-account holders (2027-01-01: anonymous → Access sign-in; share links served by `share.` with no sign-in)
 - [x] Tailscale private access works again and survives container updates/reboots (repo-managed container, key expiry disabled, survived the UGOS update reboot)
 - [x] Alerts (push to phone) for: service down, NAS unreachable, update applied/failed, new major version available, backup missing. Each alert type verified by a deliberate test (Kuma, Healthchecks nas + backup, Diun test, Watchtower startup; each sender has its own Pushover app)
 - [x] Repo on NAS matches `main`; README documents the new runbooks (merged 2026-12-30; NAS working copy on `main`)
@@ -149,14 +149,14 @@ Risks:
 ### Phase 7 — PhotoPrism retirement
 - [x] Final archive → `/volume1/photos/backups/photoprism-final-2026-12-30/` (PP's own last DB dump 2026-08-27 + albums/config/users, and 9,554 sidecar YAMLs). Generated JPEG sidecars (42 GB) and cache (7 GB) not archived (regenerable)
 - [x] Removed containers + images (3.6 GB reclaimed); dropped `compose/photoprism.yml`, Makefile targets, PP vars in `.env.example`
-- [ ] Caddy + Cloudflare routes for the prism host and `PHOTOPRISM_*` Caddy vars: do with Phase 9 (avoids restarting the proxy mid-sync)
+- [x] Caddy + Cloudflare routes for the prism host and `PHOTOPRISM_*` vars removed (2027-01-01, Phase 9 step 5; the prism DNS record went with the stale `photos-mac` tunnel)
 - [x] Deleted `/volume2/scratch/photoprism` (50 GB) and docker volume `photostack_database` (user approved 2026-12-30; archive kept in `/volume1/photos/backups/photoprism-final-2026-12-30/`)
 - [x] Keep PhotoPrism README content in git history only; note retirement in README
 
 ### Phase 8 — Docs
 - [x] README: Immich-only intro/architecture/structure, deploy-via-`git push nas`, updates/monitoring/alerts, mobile-sync troubleshooting, major-upgrade runbook, Tailscale key-expiry note, quick-recovery refresh
-- [ ] README public-access (Cloudflare/Caddy) walkthrough still uses `prism.example.com` examples: clean up in Phase 9
-- [ ] README: Cloudflare Access + share-proxy setup (Phase 9)
+- [x] README public-access walkthrough rewritten around the current design (2027-01-01)
+- [x] README: Cloudflare Access + share-proxy setup, share-link privacy, family onboarding/offboarding (2027-01-01)
 
 ### Phase 9 — Public access: Cloudflare Access + public share host (rewritten 2026-12-31, awaiting approval)
 
@@ -210,10 +210,13 @@ Steps (each state change announced first; production untouched until step 4):
     - Kuma is green.
 - [ ] **5. Cleanup and docs.**
   - [x] Delete the stale `photos-mac` tunnel and its `immich.` and `prismm.` DNS records (user approved; done 2027-01-01 via the API).
-  - Replace the apex-domain landing page, which lists the app URLs, with a plain 404 (or remove the route).
-  - Remove the PhotoPrism routes from the Caddyfile (`compose/Caddyfile` plus the live copy) and the Cloudflare tunnel, and remove the `PHOTOPRISM_*` variables (Phase 7).
-  - README: rewrite the Cloudflare and Caddy walkthrough (Phase 8), add the Access and share-host setup, and add a **family onboarding and offboarding checklist**.
-  - Update the runbook if new folders or containers need it. Record every command in the ops log.
+  - [x] Apex landing page (it listed the app URLs) replaced by a 302 to the user's site (`PUBLIC_DOMAIN_REDIRECT`, user's choice over a 404). Done 2027-01-01.
+  - [x] PhotoPrism routes and `PHOTOPRISM_*` variables removed (repo, live Caddyfile, NAS `.env`); stale `Caddyfile.example` deleted. Done 2027-01-01.
+  - [x] README: public-access section rewritten (Tunnel + Access + share host, known limits, setup from scratch, share-link privacy, family onboarding and offboarding, alternatives). Done 2027-01-01.
+  - [x] Runbook: public-host check and the Kuma token note added. Done 2027-01-01.
+  - [ ] **Open issue:** sharing an original from the iOS app fails through Access (works on home Wi-Fi). Diagnose from the Access logs (token needs Access: Audit Logs → Read), and test a NAS-only video on cellular.
+  - [ ] Confirm a background upload off-LAN; check the Access logs after a day or two.
+  - [ ] User: revoke the Cloudflare API token when done (expires 2027-01-09 anyway).
   - Optional hardening (backlog, not scheduled): a Docker socket proxy in front of Uptime Kuma (list/inspect containers only). Matters only if Kuma is ever exposed beyond the LAN and tailnet.
 - [x] Review existing share links: none exist (0 in baseline)
 
