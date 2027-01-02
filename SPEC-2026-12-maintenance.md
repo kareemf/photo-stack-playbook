@@ -259,16 +259,16 @@ Queued changes:
 
 ## Follow-ups (after this maintenance)
 
-- **App media through Access** (started 2027-01-01). **Do before onboarding family.**
+- [x] **App media through Access** (started and resolved 2027-01-01): **not an Access problem.**
   - Symptom: on cellular, sharing an original from the iOS app fails (share sheet appears, Messages gets no attachment); works on home Wi-Fi. NAS-only video playback through Access is unverified.
   - What the v4.0.1 app source shows: API calls, the share download (`background_downloader` `DownloadTask`), bulk downloads and the video viewer all pass the custom headers. Immich auth rides on an `immich_access_token` cookie in the app-group cookie store (`URLSessionManager.swift`), not a header. So the headers are probably sent; the open question is whether the share download's session carries the Immich cookie, or whether the failure is on the phone side.
   - Caddy had no access log, so the earlier attempt left no trace.
   - [x] Build a temporary request log for the photos site: secrets dropped (`Cf-Access-*`, `X-Immich-*`, `X-Api-Key`, `?key=`/`?token=`; Cookie/Authorization redacted by Caddy's default). Validated, and tested with fake secrets in a throwaway container: none appear, the path/headers present/status do.
-  - [ ] Deploy it (Caddy restart, a few seconds).
-  - [ ] User, on cellular, note the times: (a) share a NAS-only photo to Messages, (b) play a NAS-only video, (c) open a NAS-only photo full size.
-  - [ ] Read the log. Arrived 200 → the problem is on the phone; 401 → the download lacks the Immich cookie (upstream issue); absent → blocked at Access (the headers weren't sent on that path).
-  - [ ] Decide the fix from the finding: narrowly scoped Access bypass for those paths (Immich still requires its own auth), upstream Immich issue, or Tailscale for family.
-  - [ ] Remove the temporary log (the Docker log for `caddy` has no rotation).
+  - [x] Deployed to the live Caddyfile only (not committed), 19:58.
+  - [x] First try on cellular: sharing a NAS-only screenshot hung on "Preparing", and the phone made **no requests at all** through the tunnel for 20 minutes (not even sync). The phone isn't on Tailscale and had no direct connection, so the app was stuck on its previous (home Wi-Fi) server URL after the network change.
+  - [x] After the user restarted the app, on cellular, all through Cloudflare (`Cf-Ray` present) with the Immich cookie: sync and thumbnails 200; `/original` of a 177 MB NAS-only video 200 (full size; share sheet and Messages preview worked); NAS-only video playback via AppleCoreMedia 206 range requests; full-size screenshot and sharing it worked.
+  - [x] Fix: none needed in Access. README Known limits now says: after switching networks, force-quit and reopen the app. The family checklist says the same.
+  - [x] Temporary log removed (live Caddyfile restored from `.bak-20270101-prediag`, equal to the repo copy; test folder deleted).
 - **Optional:** Docker socket proxy in front of Uptime Kuma (only matters if Kuma is ever exposed beyond the LAN and tailnet).
 
 ## Out of scope
@@ -289,7 +289,7 @@ Queued changes:
 
 - 2027-01-01: **UGOS firewall stays off.** It adds little here: the router has no port forwards or UPnP, public traffic arrives only through the outbound Cloudflare Tunnel, SSH is key-only, and Docker-published ports likely bypass the UGOS rules anyway. Turning it on adds lockout risk for little gain. Revisit if the NAS ever gets a port forward or joins an untrusted network.
 
-- 2027-01-01: **Accept the app-through-Access media gap for now.** Sharing an original from the iOS app fails through Access (and NAS-only video playback may too); it works on the LAN URL and over Tailscale, which is the workaround. Fine for the owner; revisit before onboarding family, who have neither. Investigation is a follow-up.
+- 2027-01-01 (superseded the same day: the gap was the app stuck on its old URL after a network change, not Access; see Follow-ups): **Accept the app-through-Access media gap for now.** Sharing an original from the iOS app fails through Access (and NAS-only video playback may too); it works on the LAN URL and over Tailscale, which is the workaround. Fine for the owner; revisit before onboarding family, who have neither. Investigation is a follow-up.
 
 - 2027-01-01: **No public `uptime.<your-domain>` for Kuma.** Its dashboard is reached away from home over Tailscale. Reasons: Pushover alerts already reach the phone anywhere; Healthchecks.io is the outside view when the NAS is down (a public Kuma page would be down too); and Kuma mounts the Docker socket, so exposing it would also need a socket proxy. README updated.
 
