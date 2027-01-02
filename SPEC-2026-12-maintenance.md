@@ -197,7 +197,7 @@ Steps (each state change announced first; production untouched until step 4):
   - Immich Admin → Server settings → **External domain** = `https://share.<your-domain>`, so generated links use it.
   - Verify: a test link (with expiry and password) opens in a logged-out browser on cellular. The login page and `/api/*` are **not** reachable through the share host. Add a Kuma monitor for the share host.
   - Known limit: it's view and download only. Anyone contributing photos needs an account.
-- [ ] **4. Cloudflare Access on `photos.<your-domain>`.** **Live 2027-01-01** (app "Immich (photos)", created via the API). Verified from the internet: anonymous → 302 to the team login (including `/api/auth/login`); both service tokens → 200; wrong secret → 401; share host and LAN unaffected; Kuma green with its own token. User-verified 2027-01-01: the browser hits the Access prompt on the photos host; the LAN URL doesn't; the app reached Immich through Access on cellular. Remaining: confirm a background upload off-LAN, then check the Access logs after a day or two (needs Access: Audit Logs → Read on the token).
+- [x] **4. Cloudflare Access on `photos.<your-domain>`.** **Live 2027-01-01** (app "Immich (photos)", created via the API). Verified from the internet: anonymous → 302 to the team login (including `/api/auth/login`); both service tokens → 200; wrong secret → 401; share host and LAN unaffected; Kuma green with its own token. User-verified 2027-01-01: the browser hits the Access prompt on the photos host; the LAN URL doesn't; the app reached Immich through Access on cellular. Closed 2027-01-01 (user): photos upload over cellular (within the 100 MB cap); background timing is iOS-inconsistent in general, watch for issues over time. Access-log review folded into the media follow-up below.
   - Zero Trust → Access application for the hostname.
   - Policy A: allow your email (and family emails as they join) with a one-time email code, session about 30 days.
   - Policy B: Service Auth with **one service token per person**, non-expiring or multi-year, revoked when needed.
@@ -208,15 +208,15 @@ Steps (each state change announced first; production untouched until step 4):
     - Browser login works with the email code, and live updates (websockets) still work.
     - Share links are unaffected.
     - Kuma is green.
-- [ ] **5. Cleanup and docs.**
+- [x] **5. Cleanup and docs.**
   - [x] Delete the stale `photos-mac` tunnel and its `immich.` and `prismm.` DNS records (user approved; done 2027-01-01 via the API).
   - [x] Apex landing page (it listed the app URLs) replaced by a 302 to the user's site (`PUBLIC_DOMAIN_REDIRECT`, user's choice over a 404). Done 2027-01-01.
   - [x] PhotoPrism routes and `PHOTOPRISM_*` variables removed (repo, live Caddyfile, NAS `.env`); stale `Caddyfile.example` deleted. Done 2027-01-01.
   - [x] README: public-access section rewritten (Tunnel + Access + share host, known limits, setup from scratch, share-link privacy, family onboarding and offboarding, alternatives). Done 2027-01-01.
   - [x] Runbook: public-host check and the Kuma token note added. Done 2027-01-01.
   - [x] ~~Open issue~~ **Accepted 2027-01-01 (user):** sharing an original from the iOS app fails through Access (works on home Wi-Fi). Workaround: home Wi-Fi or Tailscale. Diagnosis moved to Follow-ups.
-  - [ ] Confirm a background upload off-LAN; check the Access logs after a day or two.
-  - [ ] User: revoke the Cloudflare API token when done (expires 2027-01-09 anyway).
+  - [x] Confirm a background upload off-LAN (user 2027-01-01: works over cellular within the cap; closed, watch over time).
+  - [x] Cloudflare API token: user lets it lapse (expires 2027-01-09). A new token is needed for any later API work.
   - Optional hardening (backlog, not scheduled): a Docker socket proxy in front of Uptime Kuma (list/inspect containers only). Matters only if Kuma is ever exposed beyond the LAN and tailnet.
 - [x] Review existing share links: none exist (0 in baseline)
 
@@ -259,7 +259,16 @@ Queued changes:
 
 ## Follow-ups (after this maintenance)
 
-- **App media through Access:** find which requests the iOS app sends without the custom headers (Access logs: token needs Access: Audit Logs → Read; reproduce a share and a NAS-only video on cellular). Options then: a narrowly scoped Access bypass for those paths (Immich still requires its own auth), an upstream Immich issue, or Tailscale for family. **Do before onboarding family.**
+- **App media through Access** (started 2027-01-01). **Do before onboarding family.**
+  - Symptom: on cellular, sharing an original from the iOS app fails (share sheet appears, Messages gets no attachment); works on home Wi-Fi. NAS-only video playback through Access is unverified.
+  - What the v4.0.1 app source shows: API calls, the share download (`background_downloader` `DownloadTask`), bulk downloads and the video viewer all pass the custom headers. Immich auth rides on an `immich_access_token` cookie in the app-group cookie store (`URLSessionManager.swift`), not a header. So the headers are probably sent; the open question is whether the share download's session carries the Immich cookie, or whether the failure is on the phone side.
+  - Caddy had no access log, so the earlier attempt left no trace.
+  - [x] Build a temporary request log for the photos site: secrets dropped (`Cf-Access-*`, `X-Immich-*`, `X-Api-Key`, `?key=`/`?token=`; Cookie/Authorization redacted by Caddy's default). Validated, and tested with fake secrets in a throwaway container: none appear, the path/headers present/status do.
+  - [ ] Deploy it (Caddy restart, a few seconds).
+  - [ ] User, on cellular, note the times: (a) share a NAS-only photo to Messages, (b) play a NAS-only video, (c) open a NAS-only photo full size.
+  - [ ] Read the log. Arrived 200 → the problem is on the phone; 401 → the download lacks the Immich cookie (upstream issue); absent → blocked at Access (the headers weren't sent on that path).
+  - [ ] Decide the fix from the finding: narrowly scoped Access bypass for those paths (Immich still requires its own auth), upstream Immich issue, or Tailscale for family.
+  - [ ] Remove the temporary log (the Docker log for `caddy` has no rotation).
 - **Optional:** Docker socket proxy in front of Uptime Kuma (only matters if Kuma is ever exposed beyond the LAN and tailnet).
 
 ## Out of scope
