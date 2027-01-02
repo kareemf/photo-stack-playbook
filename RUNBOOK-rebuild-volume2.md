@@ -22,6 +22,7 @@ Run everything on the NAS over SSH unless a step says otherwise. For the exact c
 - Immich's thumbnails and previews (`/volume2/scratch/immich/thumbs`, ~12 GB): regenerated from the originals in step 7 (hours of CPU; the timeline shows blank tiles until then)
 - Uptime Kuma's data (`/volume2/scratch/uptime-kuma`): monitors must be recreated, unless a recent archive exists in `/volume1/photos/backups/config/uptime-kuma-*.tgz` (step 8)
 - The live Caddyfile (`/volume2/scratch/caddy/Caddyfile`): a copy is in git as `compose/Caddyfile`
+- Scrutiny's data (`/volume2/scratch/scrutiny`): only SMART history and dashboard settings. It rebuilds itself on first start (the folders from step 4 are enough); re-set any changed dashboard settings
 
 ## Keep this runbook working
 
@@ -80,6 +81,7 @@ docker exec immich_postgres psql -U postgres -c "ALTER USER postgres PASSWORD '<
 ### 4. Recreate folders and the Caddyfile
 ```sh
 mkdir -p /volume2/scratch/immich/cache /volume2/scratch/immich/thumbs /volume2/scratch/uptime-kuma \
+         /volume2/scratch/scrutiny/config /volume2/scratch/scrutiny/influxdb \
          /volume2/scratch/caddy/certs /volume2/scratch/.cloudflared
 cp compose/Caddyfile /volume2/scratch/caddy/Caddyfile
 touch /volume2/scratch/immich/thumbs/.immich

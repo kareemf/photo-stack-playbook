@@ -8,7 +8,7 @@ Run [Immich](https://immich.app) (a Google Photos analog for mobile photo upload
 * NAS storage (RAID) for originals and uploads; local SSD/NVMe for databases and caches
 * Tailscale for private remote access, Cloudflare Tunnel for public sharing
 * Automatic patch/minor updates (Watchtower), notify-only major-version alerts (Diun)
-* Monitoring with push alerts (Pushover): Uptime Kuma inside, Healthchecks.io outside
+* Monitoring with push alerts (Pushover): Uptime Kuma inside, Healthchecks.io outside, Scrutiny for drive health (SMART)
 * Version-controlled configuration, deployed with `git push nas`
 
 !!! Note "PhotoPrism was retired (Dec 2026)"
@@ -41,6 +41,7 @@ graph TD
   B -->|Daily DB dump| E[/uploads/from-immich/backups/]
   W(Watchtower + Diun) -->|updates / notices| P[Pushover 📲]
   K(Uptime Kuma) -->|down alerts| P
+  SC(Scrutiny) -->|SMART warnings| P
   H(heartbeat) -->|pings| HC[Healthchecks.io]
   HC -->|NAS silent / backup stale| P
   N(notion-backup) -->|daily export| NB[/photos/backups/notion/]
@@ -52,6 +53,7 @@ graph TD
     S
     W
     K
+    SC
     H
     C
     U
@@ -86,7 +88,7 @@ photo-stack/
 │   ├── cloudflare.yml
 │   ├── tailscale.yml
 │   ├── watchtower.yml      # Watchtower + Diun
-│   ├── monitoring.yml      # heartbeat + Uptime Kuma
+│   ├── monitoring.yml      # heartbeat + Uptime Kuma + socket-proxy + Scrutiny
 │   ├── share.yml           # immich-public-proxy (public share host)
 │   ├── notion.yml          # Notion backup
 │   ├── Caddyfile           # Caddy site config; deployed as a copy to CADDYFILE_TARGET
@@ -319,11 +321,11 @@ Pushing updates files only. Apply with `make <stack> up`, which recreates only c
 
 #### Updates, Monitoring & Alerts
 
-All alerts go to **Pushover**, one Pushover application per sender so each shows its own name and icon: `nas-watchtower` and `nas-diun` (`PUSHOVER_TOKEN_WATCHTOWER`, `PUSHOVER_TOKEN_DIUN` in `.env`, plus `PUSHOVER_USER_KEY`), `nas-uptime-kuma` (token set in Kuma's UI), and Healthchecks.io (its own integration).
+All alerts go to **Pushover**, one Pushover application per sender so each shows its own name and icon: `nas-watchtower` and `nas-diun` (`PUSHOVER_TOKEN_WATCHTOWER`, `PUSHOVER_TOKEN_DIUN` in `.env`, plus `PUSHOVER_USER_KEY`), `nas-uptime-kuma` (token set in Kuma's UI), `nas-scrutiny` (`PUSHOVER_TOKEN_SCRUTINY`), and Healthchecks.io (its own integration).
 
 **Updates** (`make watchtower up`, `compose/watchtower.yml`)
 - **Watchtower** ([nicholas-fedor fork](https://github.com/nicholas-fedor/watchtower); the original containrrr image is archived) runs nightly at 3AM. It applies whatever each container's **pinned tag** points to: `immich-*:v4` → latest v4.x.y, never v5; `caddy:2` → 2.x. It pushes only when something was updated or failed.
-- **Databases are never auto-updated**: `immich_postgres` and `immich_redis` carry `com.centurylinklabs.watchtower.enable=false`.
+- **Databases are never auto-updated**: `immich_postgres` and `immich_redis` carry `com.centurylinklabs.watchtower.enable=false`. So do `scrutiny` (raw disk access) and `notion-backup` (Notion cookies): they're pinned by digest, and Diun announces their new releases so the pin can be bumped by hand.
 - **Diun** watches the Immich repo and pushes when a new **major** (`vN.0.0`) appears. It changes nothing. See [Upgrading Immich across major versions](#upgrading-immich-across-major-versions).
 
 **Monitoring** (`make monitoring up`, `compose/monitoring.yml`)
@@ -346,9 +348,17 @@ All alerts go to **Pushover**, one Pushover application per sender so each shows
      | immich_machine_learning | Docker Container | `immich_machine_learning` | 120s |
      | cloudflared / caddy | Docker Container | container name | 60s |
      | tailscale | Docker Container | `tailscale` (or the UGOS-created `tailscale_tailscale-1`) | 120s |
+     | scrutiny | Docker Container | `scrutiny` | 300s |
 
   Kuma reaches `immich_server` by name because it shares the `photo_net` Docker network. A Docker Container monitor goes down when the container stops, restarts in a loop, or reports unhealthy. Watchtower, Diun and the heartbeat aren't monitored here: if the heartbeat stops, Healthchecks.io alerts.
   </details>
+- **Scrutiny** (http://<nas>:8090, LAN/Tailscale only) reads SMART data from all 7 drives daily at 01:30 and pushes through `nas-scrutiny`. This is the early warning: SMART can flag a failing drive days or weeks before the RAID drops it (the heartbeat's `raid` check catches the drop). UGOS has no configurable push notifications, so this replaces them for disks.
+  - **Alerts on:** a drive going **failed** (Settings → Notify level; warnings show on the dashboard only), no SMART upload for 26.4h (`SCRUTINY_NOTIFY_UPLOAD_PERIOD=24h`; one push per drive), and `smartctl` errors. While a drive stays failed it re-alerts on every daily run.
+  - **Test an alert:** `docker exec scrutiny curl -s -X POST http://localhost:8080/api/health/notify`
+  - **Collect now** (e.g. after swapping a drive): `docker exec scrutiny scrutiny-collector-metrics run`
+  - **Access it needs:** `SYS_RAWIO`, `SYS_ADMIN` (NVMe SMART reads fail without it) and the drives as read-only device nodes (`/dev/sdX:/dev/sdX:r`; NVMe as the controller `/dev/nvmeN`, not `nvmeNn1`). That's close to root on the NAS, hence: pinned by digest, no Watchtower, no public route, no Docker socket. The dashboard has no login; anyone on the LAN or tailnet can view it and change its settings (not the disks).
+  - ⚠️ **A dead or pulled drive stops Scrutiny from starting** (Docker refuses a missing device node). Remove it from `devices:` in `compose/monitoring.yml`, then `make monitoring up`. The heartbeat's `raid` check and Kuma still alert meanwhile.
+  - InfluxDB (its history store) gets random credentials from `.env` (`SCRUTINY_INFLUXDB_PASSWORD`, `SCRUTINY_INFLUXDB_TOKEN`) on first start; its port 8086 isn't published.
 - **heartbeat** (`scripts/heartbeat.sh`) pings [Healthchecks.io](https://healthchecks.io) every 10 minutes: `HC_PING_URL_NAS` (alive), `HC_PING_URL_BACKUP` (newest Immich DB dump < 26h old and > 1MB) and `HC_PING_URL_RAID` (every md array complete: a dead drive in the RAID6 or the `/volume2` mirror pings `/fail`, naming the array and any rebuild progress). If pings stop, Healthchecks.io alerts you. That covers what nothing on the NAS can report: the NAS itself, or the internet, being down. Run the tests with `sh scripts/tests/test_heartbeat.sh`.
 
 💡 Handy commands once everything is up and running

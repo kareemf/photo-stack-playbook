@@ -228,38 +228,49 @@ Risks:
 - A leaked service token gets someone past Access → they still need an Immich login. Tokens are per person and revocable.
 - Access or the tunnel misbehaves → the LAN URL and Tailscale still reach Immich, and removing the Access application restores today's behavior.
 
-### Phase 10 — SMART alerts with Scrutiny (plan 2027-01-02, awaiting approval)
+### Phase 10 — SMART alerts with Scrutiny (approved 2027-01-02 after a Fable review; deployed same day)
 Why: UGOS push can't be configured (Phase 5). The heartbeat's `raid` check only fires after a drive has dropped out; SMART can warn days or weeks earlier. The NAS has no `smartctl`, so the check runs in a container. The user chose Scrutiny; Pushover app `nas-scrutiny` created, token stored as `PUSHOVER_TOKEN_SCRUTINY` in the NAS `.env` (backed up).
 
-Image: `ghcr.io/analogj/scrutiny:v0.11-omnibus` (web UI + collector + InfluxDB in one container; v0.11.0 released 2026-12-16). Minor tag, so Watchtower applies patches; a move to v0.12 is a manual bump.
+Image: `ghcr.io/analogj/scrutiny:v0.11.0-omnibus@sha256:076dcf95…` (web UI + collector + InfluxDB in one container; v0.11.0 released 2026-12-16). Pinned by digest with the Watchtower opt-out label (a moving tag would hand near-root access to whatever upstream pushes, unattended); Diun announces new `vX.Y.Z-omnibus` releases for a manual bump.
+
+Review (Fable, 2027-01-02), all adopted:
+- NVMe must be the controller char devices `/dev/nvme0..2`, not `nvmeXn1` (upstream `docs/TROUBLESHOOTING_DEVICE_COLLECTOR.md`)
+- `SYS_ADMIN` is needed for NVMe (confirmed live: without it, `NVME_IOCTL_ADMIN_CMD: Permission denied`)
+- With the default `upload_period=0s`, the missed-upload alert isn't armed until ~3 evenly spaced uploads; set `SCRUTINY_NOTIFY_UPLOAD_PERIOD=24h` so it fires 26.4h after the last upload from day one. One push per drive if the collector dies
+- `SCRUTINY_NOTIFY_URLS` is split on whitespace; Scrutiny overwrites the Pushover title anyway, so no `?title=`
+- Pin exact + opt out of Watchtower (above)
+- InfluxDB's built-in default credentials are reachable from any container on `photo_net`: override with random values
+- A missing device node stops the container from starting: documented in the README
+- Added after the review: devices passed read-only (`:r` cgroup rule); `smartctl` works with it
 
 Drives (7): `sda`–`sdd` (4× Seagate 8 TB, RAID6 `/volume1`), `nvme0n1` and `nvme1n1` (1 TB, `/volume2` mirror), `nvme2n1` (128 GB UGOS system drive).
 
 Files:
 - `compose/monitoring.yml`: new `scrutiny` service.
-  - `cap_add: SYS_RAWIO, SYS_ADMIN` (SYS_ADMIN only for NVMe; try without it first and keep it only if NVMe reads fail)
-  - `devices`: the 7 drives above; `/run/udev:/run/udev:ro`
+  - `cap_add: SYS_RAWIO, SYS_ADMIN` (SYS_ADMIN for NVMe)
+  - `devices`: `sda`–`sdd` and `nvme0`–`nvme2`, each `:r`; `/run/udev:/run/udev:ro`
   - volumes: `${SCRUTINY_DATA_LOCATION}/config` and `/influxdb` (NAS: `/volume2/scratch/scrutiny`, NVMe mirror). Losing it loses only history.
   - port `8090:8080` (8080 is Caddy's). LAN and Tailscale only: no tunnel route, InfluxDB's 8086 not published.
-  - env: `TZ`, `COLLECTOR_CRON_SCHEDULE: "30 1 * * *"` (daily, before the 02:00 Immich backup), `SCRUTINY_NOTIFY_URLS: pushover://shoutrrr:${PUSHOVER_TOKEN_SCRUTINY}@${PUSHOVER_USER_KEY}/?title=…`
+  - env: `TZ`, `COLLECTOR_CRON_SCHEDULE: "30 1 * * *"` (daily, before the 02:00 Immich backup), `SCRUTINY_NOTIFY_URLS: pushover://shoutrrr:${PUSHOVER_TOKEN_SCRUTINY}@${PUSHOVER_USER_KEY}/`, `SCRUTINY_NOTIFY_UPLOAD_PERIOD: "24h"`, `SCRUTINY_WEB_INFLUXDB_INIT_PASSWORD` / `SCRUTINY_WEB_INFLUXDB_TOKEN` from `.env`
   - Scrutiny's own alerts also cover a missed daily collection and smartctl errors (both on by default), so a silently broken collector still alerts.
-- `.env.example`: `PUSHOVER_TOKEN_SCRUTINY`, `SCRUTINY_DATA_LOCATION` placeholders.
+- `.env.example`: `PUSHOVER_TOKEN_SCRUTINY`, `SCRUTINY_DATA_LOCATION`, `SCRUTINY_INFLUXDB_PASSWORD`, `SCRUTINY_INFLUXDB_TOKEN` placeholders.
+- `compose/diun/images.yml`: watch Scrutiny releases.
 - `README.md`: monitoring section (what Scrutiny covers, `http://<nas>:8090`, how to test an alert); Kuma monitor list.
 - `RUNBOOK-rebuild-volume2.md`: Scrutiny history is in the "lost, rebuilds itself" list.
 - `OPS-LOG-2026-12.md`: every command.
 
 Steps:
-- [ ] 1. Compose + env changes on a branch; `docker compose config` validates
-- [ ] 2. On the NAS: create the data folder, `docker compose … up -d scrutiny` (only this service)
-- [ ] 3. Verify: `docker exec scrutiny smartctl --scan` lists all 7 drives; run the collector once by hand (`scrutiny-collector-metrics run`); the dashboard shows 7 drives with a status
-- [ ] 4. Test alert: `POST /api/health/notify` → arrives from `nas-scrutiny` as an iOS notification (user confirms)
-- [ ] 5. Review the first results: any drive already "warn" or "failed"? Dashboard Settings → notify level (default: failed only; decide with the user whether warnings should also notify)
+- [x] 1. Compose + env changes on branch `phase-10-scrutiny`; `docker compose config` validates on the NAS. `.env`: token, data location, random InfluxDB password + token (backed up)
+- [x] 2. Started 2027-01-02 09:13 (only this service); data in `/volume2/scratch/scrutiny`
+- [x] 3. `smartctl --scan` lists all 7 (HDDs show as `-d scsi` but are read as SATA: full ATA attributes). The start-up collector run uploaded all 7; all **passed**. Temps: HDDs 43–48°C, NVMe 46–55°C; ~10,200 power-on hours each. InfluxDB: default token → 401, configured → 200; 8086 not reachable from the host; UI 200 on 8090
+- [ ] 4. Test alert: `POST /api/health/notify` → `success: true` (2027-01-02). Awaiting user: arrived from `nas-scrutiny` as an iOS notification?
+- [ ] 5. Review the first results: all 7 passed, none warn. Settings as shipped: `notify_level` 2 (failed only), `status_threshold` 3 (SMART + Scrutiny's failure-rate grading), `repeat_notifications` on. Recommendation: keep failed-only. Awaiting user decision
 - [ ] 6. User: Uptime Kuma Docker Container monitor for `scrutiny`
 - [ ] 7. Docs, ops log, merge to `main`, deploy the repo copy to the NAS
 
 Risks:
-- Raw disk access: SYS_RAWIO (+ SYS_ADMIN for NVMe) plus the block devices means a compromised container could write to the disks. Mitigations: official image, pinned minor tag, no public route, no Docker socket, LAN-only port.
-- The web UI has no login. Anyone on the LAN or tailnet can see drive details and change Scrutiny's settings (not the disks). Acceptable on this network; same as Kuma's status page.
+- Raw disk access: SYS_RAWIO + SYS_ADMIN plus the block devices is close to host root, not just "could write to the disks". Mitigations: official image pinned by digest, no Watchtower, devices read-only at the cgroup level, no public route, no Docker socket, LAN-only port.
+- The web UI and API have no login. Anyone on the LAN or tailnet can see drive details, change Scrutiny's settings, send test pushes, delete/archive devices, or upload fake metrics that trigger alerts. They can't change where alerts go (notify URLs come only from env/config) or touch the disks. Acceptable on this network.
 - Seagate raw SMART values look alarming (packed counters). Scrutiny decodes them, but expect to review the first report before trusting warnings (step 5).
 - Drive letters can shift after a drive swap; Scrutiny tracks drives by serial/WWN, so history survives, but the `devices` list must still name every drive.
 
