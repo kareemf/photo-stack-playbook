@@ -276,6 +276,8 @@ Queued changes:
 
 - 2027-01-01: **NFS stays on.** The Mac mount (`scripts/setup_nas_mount.sh`) uses NFSv3; SMB is already off. The listeners on 111/2049 are expected.
 
+- 2027-01-01: **The Mac also mounts `/volume2/scratch` (read-write) as the SSD landing zone.** It goes at `NAS_SCRATCH_MOUNT_POINT` (default `~/NAS/scratch`); `NAS_MOUNT_POINT` (`/volume1/photos`) stays the permanent home for photos and videos. It replaces a read-write SSD cache in front of the HDDs (see the 2026-12-31 decision). Files move to the HDDs by hand once they're uploaded or no longer being worked on. Config uses named variables for now; switch to a list if a third share is added. The NAS already exported scratch to this Mac (`showmount -e`), so UGOS needed no change.
+
 - 2027-01-01: **UGOS firewall stays off.** It adds little here: the router has no port forwards or UPnP, public traffic arrives only through the outbound Cloudflare Tunnel, SSH is key-only, and Docker-published ports likely bypass the UGOS rules anyway. Turning it on adds lockout risk for little gain. Revisit if the NAS ever gets a port forward or joins an untrusted network.
 
 - 2027-01-01: **Accept the app-through-Access media gap for now.** Sharing an original from the iOS app fails through Access (and NAS-only video playback may too); it works on the LAN URL and over Tailscale, which is the workaround. Fine for the owner; revisit before onboarding family, who have neither. Investigation is a follow-up.

@@ -17,10 +17,11 @@ Run [Immich](https://immich.app) (a Google Photos analog for mobile photo upload
 ### 🔄 Daily Usage / Workflow
 
 1. **Auto uploads from phones** → Immich → `/photos/uploads/from-immich/`
-2. **Browse & share** → Immich also reads `/photos/originals` (external library, read-only)
-3. **Backups** → Immich dumps its DB daily (02:00) to `<UPLOAD_LOCATION>/backups`; the heartbeat alerts if one is missing
-4. **Updates** → Watchtower applies patch/minor updates nightly; Diun pushes when a new Immich major is out (upgrade by hand, see [Upgrading Immich across major versions](#upgrading-immich-across-major-versions))
-5. **Remote access** → Tailscale (private) or Cloudflare Tunnel + Caddy (public)
+2. **Camera footage from the Mac** → `~/NAS/scratch` (SSD landing zone on `/volume2`) → moved by hand into `/photos/originals` once uploaded or no longer being worked on (see [Persistent Mount of NAS on Mac](#persistent-mount-of-nas-on-mac))
+3. **Browse & share** → Immich also reads `/photos/originals` (external library, read-only)
+4. **Backups** → Immich dumps its DB daily (02:00) to `<UPLOAD_LOCATION>/backups`; the heartbeat alerts if one is missing
+5. **Updates** → Watchtower applies patch/minor updates nightly; Diun pushes when a new Immich major is out (upgrade by hand, see [Upgrading Immich across major versions](#upgrading-immich-across-major-versions))
+6. **Remote access** → Tailscale (private) or Cloudflare Tunnel + Caddy (public)
 
 ### Documentation Principles
 * Automate where possible, document what remains
@@ -108,7 +109,7 @@ photo-stack/
 
 /volume2/                           # NVMe RAID1 (2× 1 TB mirror, since 2026-12-31)
 ├── @photostack/postgres/           # DB_DATA_LOCATION: NOT in a shared folder (see below)
-└── scratch/                        # UGOS shared folder
+└── scratch/                        # UGOS shared folder, NFS-mounted on the Mac as the SSD landing zone
     ├── immich/cache/               # IMMICH_CACHE_LOCATION (v4+)
     ├── immich/thumbs/              # THUMB_LOCATION: timeline thumbnails + previews (regenerable)
     ├── uptime-kuma/                # UPTIME_KUMA_DATA_LOCATION
@@ -163,9 +164,12 @@ mkdir -p /volume1/photos/{originals,uploads/from-immich,backups/immich}
 
 ### Persistent Mount of NAS on Mac
 
-Mount the NAS's photos folder on a Mac (e.g. to copy camera footage into `originals/`). The NAS shares it over **NFS only; SMB is turned off**, so Finder's `smb://` won't connect.
+Mount two NAS folders on a Mac. The NAS shares them over **NFS only; SMB is turned off**, so Finder's `smb://` won't connect.
 
-Use the helper script. Set `NAS_HOST` (the NAS's `.local` hostname), `NAS_NFS_EXPORT` (`/volume1/photos`) and optionally `NAS_MOUNT_POINT` in `.env`:
+- **photos** (`/volume1/photos` → `~/NAS/photos`, HDD RAID6): the permanent home for photos and videos.
+- **scratch** (`/volume2/scratch` → `~/NAS/scratch`, NVMe mirror): the SSD landing zone. Upload and work on new footage here, then move it into `photos/originals/` once it's uploaded or no longer being worked on. This takes the place of a read-write SSD cache in front of the HDDs (see [storage](#-nas-directory-structure)). Moving files is a manual habit: nothing moves them automatically, so check `~/NAS/scratch` now and then.
+
+Use the helper script. Set `NAS_HOST` (the NAS's `.local` hostname) and `NAS_NFS_EXPORT` (`/volume1/photos`) in `.env`. `NAS_MOUNT_POINT`, `NAS_SCRATCH_EXPORT` and `NAS_SCRATCH_MOUNT_POINT` are optional; the defaults are above. Each share mounts on its own: one that is already mounted is skipped, and if one fails the other still mounts, and the script exits non-zero naming the failed share:
 
 ```bash
 ./scripts/setup_nas_mount.sh --dry-run   # preview actions
@@ -175,26 +179,29 @@ Use the helper script. Set `NAS_HOST` (the NAS's `.local` hostname), `NAS_NFS_EX
 Equivalent one-off command:
 
 ```bash
-mkdir -p ~/NAS/photos
+mkdir -p ~/NAS/photos ~/NAS/scratch
 sudo mount -t nfs -o vers=3,inet,resvport,rw,hard,tcp <nas-host>.local:/volume1/photos ~/NAS/photos
+sudo mount -t nfs -o vers=3,inet,resvport,rw,hard,tcp <nas-host>.local:/volume2/scratch ~/NAS/scratch
 ```
 
-- **Mount point:** the default is `~/NAS/photos`. It's under your home folder, so creating it needs no sudo and it survives reboots. `/Volumes/...` would need `sudo mkdir` and can be cleaned out by macOS.
-- **Why `inet`:** the NAS's NFS rule (UGOS → File Services → NFS) allows this Mac **by hostname**. A `.local` name makes macOS try IPv6 first, and the NAS can't match the IPv6 address to the hostname, so its log shows `refused mount request … unmatched host`. `inet` forces IPv4, so the hostname keeps working without hard-coding IPs.
+- **Mount points:** the defaults are `~/NAS/photos` and `~/NAS/scratch`. They're under your home folder, so creating it needs no sudo and it survives reboots. `/Volumes/...` would need `sudo mkdir` and can be cleaned out by macOS.
+- **Why `inet`:** each share's NFS rule (UGOS → File Services → NFS) allows this Mac **by hostname**. A `.local` name makes macOS try IPv6 first, and the NAS can't match the IPv6 address to the hostname, so its log shows `refused mount request … unmatched host`. `inet` forces IPv4, so the hostname keeps working without hard-coding IPs.
 - **Why `resvport`:** the NAS's NFS share only accepts connections from privileged (reserved) client ports.
-- **Finder's `nfs://` doesn't work** with this NAS, even with these options set in `/etc/nfs.conf`. Use the script or the command above, then drag `~/NAS/photos` into Finder's sidebar.
+- **Finder's `nfs://` doesn't work** with this NAS, even with these options set in `/etc/nfs.conf`. Use the script or the commands above, then drag `~/NAS/photos` and `~/NAS/scratch` into Finder's sidebar.
 - **To diagnose a failed mount,** read the NAS's view: `ssh <nas> 'grep rpc.mountd /var/log/syslog | tail'`. "authenticated" means the NAS accepted the request; "refused … unmatched host" or "not exported" says why it didn't.
+- **Scratch holds live data.** `scratch/` also holds Immich's cache and thumbnails, Uptime Kuma's data, the live Caddyfile and the deploy repo (see [storage](#-nas-directory-structure)). Keep landing-zone files in their own folder and leave the others alone in Finder.
+- **Run the tests** with `bash scripts/tests/test_setup_nas_mount.sh` (it stubs `sudo` and `mount`, so nothing is really mounted).
 - **Before running `--autofs`,** remove any old map with a stale IP or credentials in `/etc/auto_master.d/` and `/etc/auto_*`. Old SMB-era maps stored the NAS password in plain text.
 
-Re-run the script after reboots to remount manually. Unmount with `sudo umount "$NAS_MOUNT_POINT"`.
+Re-run the script after reboots to remount manually. Unmount with `sudo umount ~/NAS/photos ~/NAS/scratch`.
 
-Optional: Let the script configure **autofs** (requires sudo) so the share mounts on first access and remounts automatically:
+Optional: Let the script configure **autofs** (requires sudo) so both shares mount on first access and remounts automatically:
 
 ```bash
 ./scripts/setup_nas_mount.sh --autofs
 ```
 
-This drops a direct map in `/etc/auto_master.d/photo-stack.autofs` and `/etc/auto_photo_stack`. 
+This drops a direct map with both entries in `/etc/auto_master.d/photo-stack.autofs` and `/etc/auto_photo_stack`.
 
 !!! Note "Empty folders on host / lazy mounting"
   `autofs` may make the mount point visible but not actually load its content until it is accessed.
@@ -211,15 +218,15 @@ This drops a direct map in `/etc/auto_master.d/photo-stack.autofs` and `/etc/aut
 Remove `/etc/auto_photo_stack` and the snippet from `/etc/auto_master.d` if you ever want to undo it.
 
 
-Spot check with
-```sh
-mount | grep nfs
+Every run (also `--dry-run` and `--autofs`) ends with a summary read back from the mount table, and exits 1 unless both shares are mounted. To check without mounting anything, run `./scripts/setup_nas_mount.sh --dry-run`:
+
+```
+Summary:
+  photos   /Users/<you>/NAS/photos: mounted from <nas-host>.local:/volume1/photos
+  scratch  /Users/<you>/NAS/scratch: mounted from <nas-host>.local:/volume2/scratch
 ```
 
-You should see something like
-
-> <nas-host>.local:/volume1/photos on /Users/<you>/NAS/photos (nfs, …)
-
+A share shows `NOT MOUNTED` (and the script exits 1) if its mount failed, or if `mount` reported success but the share isn't in the mount table. Only NFS entries count: autofs's placeholder for a not-yet-mounted share doesn't. Under the LaunchAgent the summary lands in `~/Library/Logs/photo-mount.log`.
 
 If you change `NAS_MOUNT_POINT`, remember to update any Docker bind mounts (see the files in `compose/`) so they point to the same path.
 
