@@ -69,8 +69,9 @@ Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 ### Phase 2b — Postgres 14 → 19 (done 2026-12-30, same day as v4 at user's request)
 - [x] Fresh dump (`manual-pre-pg19-20261230T212703-v4-pg14.sql.gz`, 97M) + cold data-dir tarball (`pg14-datadir-cold-20261230T212810.tgz`, 231M); used the official in-place `ghcr.io/immich-app/postgres:19-vectorchord1.5.0-upgrade` image (keeps `14.bak` inside `DB_DATA_LOCATION` for rollback), then switch to `19-vectorchord1.5.0`
 - [x] PG 19.0, vchord 1.5.0, vector 0.8.1; clip/face indexes rebuilt by Immich; no schema drift; counts identical (27,593 assets, 7 albums, 14,696 faces, 15,980 smart_search). Final image digest-pinned. Smart search confirmed by user
-- [x] Rollback path documented (ops log): stop, delete `19` folder, move `14.bak` contents back, PG14 image (digest in compose comment); or restore the cold tarball / pg_dumpall
-- [ ] Delete `thumbs.pre-move-20261231` (`/volume1/photos/uploads/from-immich/`, 11.4 GB; Phase 6a) together with `14.bak` (now `/volume2/@photostack/postgres/14.bak`; and the cold tarball, and image `ghcr.io/immich-app/postgres:14-rollback-keep`) after a week of stable running and a successful nightly backup on PG19 (~2027-01-06)
+- [x] Rollback path documented (ops log): stop, delete `19` folder, move `14.bak` contents back, PG14 image (digest in compose comment); or restore the cold tarball / pg_dumpall (**obsolete since 2027-01-01**: `14.bak` and the PG14 image are deleted)
+- [x] PG14 leftovers deleted 2027-01-01 (user approved early; PG19 stable since 2026-12-30, PG19 dumps from 12-30, 12-31 and the 12-31 nightly kept): `/volume2/@photostack/postgres/14.bak` (501 MB), `pg14-datadir-cold-20261230T212810.tgz` (242 MB), image `postgres:14-rollback-keep`. The pre-upgrade `pg_dumpall` (`manual-pre-pg19-…-pg14.sql.gz`) stays. The in-place rollback above no longer works; going back to PG14 now means restoring that dump into a PG14 container.
+- [ ] Delete `thumbs.pre-move-20261231` (`/volume1/photos/uploads/from-immich/`, 11.4 GB; Phase 6a), pending user OK
 
 ### Phase 3 — Tailscale
 - [x] Origin: UGOS Docker UI container; no native tailscale on host; state persisted; cause = expired node key + stale auth key
@@ -258,6 +259,8 @@ Queued changes:
 - Silent credential expiry (Tailscale node keys, Cloudflare tokens) is a failure class: disable expiry where appropriate and alert on login state
 
 ## Follow-ups (after this maintenance)
+
+- [ ] **Immich job locks lost** (found 2027-01-01): the 2027-01-01 02:00 DB backup never ran. After the server's 2026-12-31 15:04 start, Postgres showed only the FUTO Backups advisory lock; the backup lock (42) and four other job locks (67, 600, 800, 1337) weren't held, and v4.0.1 logs nothing when that happens. The heartbeat `backup` check failed from ~04:00 as designed. Fix: `docker restart immich_server` at 20:29 (all six locks held again). Next: confirm the 2027-01-02 02:00 backup lands; if it recurs, check Immich issues/upstream and consider a Kuma or heartbeat check on `pg_locks`.
 
 - [x] **App media through Access** (started and resolved 2027-01-01): **not an Access problem.**
   - Symptom: on cellular, sharing an original from the iOS app fails (share sheet appears, Messages gets no attachment); works on home Wi-Fi. NAS-only video playback through Access is unverified.
