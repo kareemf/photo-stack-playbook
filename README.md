@@ -311,13 +311,13 @@ All alerts go to **Pushover**, one Pushover application per sender so each shows
 
 **Monitoring** (`make monitoring up`, `compose/monitoring.yml`)
 - **Uptime Kuma** (http://<nas>:3001) checks the containers' health and loads the public URLs through Cloudflare, and pushes on failure. ⚠️ Claim the admin account immediately after the first start, because anyone on the LAN can.
-  - **Away from home:** open the dashboard over Tailscale, at `http://<tailscale-node>:3001` (MagicDNS name, e.g. `http://nas:3001`). It's deliberately **not** published on a public hostname: Pushover alerts already reach you anywhere, Healthchecks.io is the outside view when the NAS itself is down, and Kuma has the Docker socket mounted, so a compromised Kuma would control the NAS.
+  - **Away from home:** open the dashboard over Tailscale, at `http://<tailscale-node>:3001` (MagicDNS name, e.g. `http://nas:3001`). It's deliberately **not** published on a public hostname: Pushover alerts already reach you anywhere, Healthchecks.io is the outside view when the NAS itself is down, and a Kuma web app on the internet is more attack surface than it's worth. (Kuma no longer has the Docker socket, but it can still read container details, including environment variables, through `socket-proxy`.)
 
   <details><summary>Uptime Kuma setup</summary>
 
   1. First start: database type **SQLite**, then create the admin account (store it in a password manager)
   2. Settings → Notifications → Setup Notification: **Pushover** (user key + app token from `.env`), priority High. Check **Default enabled** and **Apply on all existing monitors**, then Test and Save
-  3. Settings → Docker Hosts: name `nas`, Socket, `/var/run/docker.sock`
+  3. Settings → Docker Hosts: name `nas`, **TCP / HTTP**, `tcp://socket-proxy:2375`. Kuma has no Docker socket: `socket-proxy` (in `compose/monitoring.yml`) passes only read requests for containers and `/info`, and refuses everything else (403). A `:ro` socket mount wouldn't have been enough, because it still allows the whole Docker API, which is root on the NAS.
   4. Monitors (all with Retries: 2):
 
      | Name | Type | Target | Interval |
@@ -589,7 +589,7 @@ All of this is also possible through the Cloudflare API; see `OPS-LOG-2026-12.md
 - **Public, hardened (no Access):** rate limits, 2FA and updates, but Immich's login page and API stay exposed to the internet.
 - **VPS + Caddy with Let's Encrypt, or router port-forwarding:** a monthly cost or a much larger attack surface, for no gain over the tunnel.
 - **Tailscale Funnel:** no custom domains, one service per node.
-- **Publishing Uptime Kuma** (`uptime.<your-domain>`): declined; Pushover already reaches you anywhere, Healthchecks.io is the outside view when the NAS is down, and Kuma mounts the Docker socket. Use Tailscale for its dashboard.
+- **Publishing Uptime Kuma** (`uptime.<your-domain>`): declined; Pushover already reaches you anywhere, Healthchecks.io is the outside view when the NAS is down, and Kuma can read container details (including env vars) through the socket proxy. Use Tailscale for its dashboard.
 
 ### NAS SSH hardening
 
