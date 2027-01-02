@@ -105,18 +105,23 @@ REASONS = {
 # Failures that need a human (a cookie refresh, a wrong space ID): no more attempts for the rest of the day.
 DAY_STOPPING_KINDS = {"auth", "file_auth", "space_not_found"}
 
+# After Notion's export limit refuses a run, the scheduler waits until the limit resets, but never
+# longer than this (the daily limit can take most of a day to reset; anything longer is not trusted).
+EXPORT_LIMIT_WAIT_CAP = timedelta(hours=24)
+
 
 class Fail(Exception):
     """A backup failure with a machine-readable kind and a fixed, secret-free reason."""
 
-    def __init__(self, kind, reason):
+    def __init__(self, kind, reason, retry_after_s=None):
         super().__init__(reason)
         self.kind = kind
         self.reason = reason
+        self.retry_after_s = retry_after_s  # set when Notion says how long until it accepts another try
 
 
-def fail(kind, **numbers):
-    return Fail(kind, REASONS[kind].format(**numbers))
+def fail(kind, retry_after_s=None, **numbers):
+    return Fail(kind, REASONS[kind].format(**numbers), retry_after_s)
 
 
 class ConfigError(Exception):
@@ -443,7 +448,8 @@ class Http:
                     client = _client_data(body)
                     limit = _export_rate_limit(client)
                     if limit is not None:
-                        raise fail("export_rate_limited", **limit) from None  # an hour-long window: don't retry
+                        # No retry now: once() records the reset time and the scheduler waits for it.
+                        raise fail("export_rate_limited", retry_after_s=limit["minutes"] * 60, **limit) from None
                     kind = "rate_limited"
                     retry_after = err.headers.get("Retry-After") if err.headers else None
                     if retry_after is None and client and _positive(client.get("retryAfterSeconds")):
@@ -848,6 +854,7 @@ def once(cfg, clock, log):
         attempts = state.get("attempts")
         if state.get("date") != today or not isinstance(attempts, int):
             state, attempts = {"date": today}, 0
+        state.pop("not_before_utc", None)
         state.update(attempts=attempts + 1, last_attempt_utc=now.astimezone(timezone.utc).isoformat(),
                      last_kind="running")
         save_state(cfg.dest, state)
@@ -856,6 +863,9 @@ def once(cfg, clock, log):
             result = run_backup(cfg, clock, log)
         except Fail as err:
             state["last_kind"] = err.kind
+            if err.retry_after_s:
+                wait = min(timedelta(seconds=err.retry_after_s), EXPORT_LIMIT_WAIT_CAP)
+                state["not_before_utc"] = (clock.now("UTC") + wait).isoformat()
             save_state(cfg.dest, state)
             log(f"backup failed: {err.reason}")
             ping(cfg.hc_url, clock, log, "fail", err.reason)
@@ -891,7 +901,12 @@ def should_run(cfg, now, state, today_done):
     """Whether the loop should start a run now (`now` is aware, in cfg.tz)."""
     if today_done or now.time() < cfg.run_at:
         return False
-    if not isinstance(state, dict) or state.get("date") != now.date().isoformat():
+    if not isinstance(state, dict):
+        return True
+    not_before = _parse_utc(state.get("not_before_utc"))
+    if not_before and now < not_before <= now + EXPORT_LIMIT_WAIT_CAP:
+        return False  # Notion's export limit hasn't reset yet (this can carry into the next day)
+    if state.get("date") != now.date().isoformat():
         return True
     attempts = state.get("attempts")
     if isinstance(attempts, int) and attempts >= cfg.max_attempts:
@@ -904,17 +919,29 @@ def should_run(cfg, now, state, today_done):
     return True
 
 
-def next_run(cfg, now):
+def next_attempt(cfg, now):
+    """When the loop will next start a run, found by stepping should_run forward a minute at a time
+    (in UTC, so DST changes don't matter) for up to two days; None if nothing is due by then."""
+    state = load_state(cfg.dest)
     zone = ZoneInfo(cfg.tz)
-    candidate = datetime.combine(now.date(), cfg.run_at, tzinfo=zone)
-    if candidate <= now:
-        candidate = datetime.combine(now.date() + timedelta(days=1), cfg.run_at, tzinfo=zone)
-    return candidate
+    start = now.astimezone(timezone.utc)
+    done = {}
+    for minute in range(2 * 24 * 60 + 1):
+        t = (start + timedelta(minutes=minute)).astimezone(zone)
+        if t.date() not in done:
+            done[t.date()] = (cfg.dest / "daily" / daily_name(t.date())).exists()
+        if should_run(cfg, t, state, today_done=done[t.date()]):
+            return t
+    return None
+
+
+def _when(t):
+    return t.isoformat(timespec="minutes") if t else "not within two days"
 
 
 def loop(cfg, clock, spawn, log, max_iterations=None):
     now = clock.now(cfg.tz)
-    log(f"notion-backup loop: TZ={cfg.tz}, daily at {cfg.run_at:%H:%M}, next run {next_run(cfg, now).isoformat()}")
+    log(f"notion-backup loop: TZ={cfg.tz}, daily at {cfg.run_at:%H:%M}, next attempt {_when(next_attempt(cfg, now))}")
     iteration = 0
     while max_iterations is None or iteration < max_iterations:
         now = clock.now(cfg.tz)
@@ -922,7 +949,7 @@ def loop(cfg, clock, spawn, log, max_iterations=None):
         if should_run(cfg, now, load_state(cfg.dest), today_done=today_done):
             log("starting backup run")
             code = spawn()
-            log(f"backup run exited with {code}; next run {next_run(cfg, clock.now(cfg.tz)).isoformat()}")
+            log(f"backup run exited with {code}; next attempt {_when(next_attempt(cfg, clock.now(cfg.tz)))}")
         clock.sleep(cfg.check_interval_s)
         iteration += 1
     return EXIT_OK

@@ -516,6 +516,36 @@ class TestFailures(BackupTestCase):
         self.assertEqual(self.hc_bodies()["/ping/abc/fail"], expected)
         self.assertEqual(nb.load_state(self.dest)["last_kind"], "export_rate_limited")
 
+    def not_before(self):
+        value = nb.load_state(self.dest).get("not_before_utc")
+        return value and datetime.fromisoformat(value)
+
+    def test_export_rate_limit_records_when_the_limit_resets(self):
+        self.api.route("POST", ENQUEUE, Resp(429, fixture("export_rate_limited_error.json")))  # 1798 s
+        self.run_once()
+        self.assertEqual(self.not_before(), self.START + timedelta(minutes=30))
+
+    def test_export_rate_limit_wait_is_capped_at_a_day(self):
+        body = fixture("export_rate_limited_error.json")
+        body["clientData"]["retryAfterSeconds"] = 3 * 86400
+        self.api.route("POST", ENQUEUE, Resp(429, body))
+        self.run_once()
+        self.assertEqual(self.not_before(), self.START + timedelta(hours=24))
+
+    def test_other_failures_record_no_reset_time(self):
+        self.api.route("POST", ENQUEUE, Resp(400, b"{}"))
+        self.run_once()
+        self.assertIsNone(nb.load_state(self.dest).get("not_before_utc"))
+
+    def test_a_new_attempt_clears_an_old_reset_time(self):
+        self.dest.mkdir(parents=True)
+        earlier = (self.START - timedelta(hours=1)).isoformat()
+        nb.save_state(self.dest, {"date": "2027-01-10", "attempts": 1, "last_attempt_utc": earlier,
+                                  "last_kind": "export_rate_limited", "not_before_utc": earlier})
+        self.export_ok(page_zip())
+        self.assertEqual(self.run_once(), 0)
+        self.assertNotIn("not_before_utc", nb.load_state(self.dest))
+
     def test_enqueue_401_without_json_is_reported_as_blocked(self):
         self.api.route("POST", ENQUEUE, Resp(401, b"<html>nope</html>", {"Content-Type": "text/html"}))
         self.assert_fails("blocked")
@@ -1124,6 +1154,38 @@ class TestShouldRun(unittest.TestCase):
         state = {"date": "2027-01-10", "attempts": "many", "last_attempt_utc": "yesterday"}
         self.assertTrue(nb.should_run(self.cfg, self.at(3, 30), state, today_done=False))
 
+    def limited(self, not_before, attempts=1, last=(6, 17)):
+        state = self.state(attempts, *last, kind="export_rate_limited")
+        state["not_before_utc"] = not_before.astimezone(timezone.utc).isoformat()
+        return state
+
+    def test_waits_for_notions_reset_time_not_just_an_hour(self):
+        state = self.limited(self.at(20, 54))
+        self.assertFalse(nb.should_run(self.cfg, self.at(7, 17), state, today_done=False))
+        self.assertFalse(nb.should_run(self.cfg, self.at(20, 53), state, today_done=False))
+        self.assertTrue(nb.should_run(self.cfg, self.at(20, 54), state, today_done=False))
+
+    def test_a_reset_time_within_the_hour_keeps_the_hour_spacing(self):
+        state = self.limited(self.at(6, 47))
+        self.assertFalse(nb.should_run(self.cfg, self.at(7, 0), state, today_done=False))
+        self.assertTrue(nb.should_run(self.cfg, self.at(7, 17), state, today_done=False))
+
+    def test_a_reset_time_carries_into_the_next_day(self):
+        state = self.limited(self.at(5, 0, day=11), last=(23, 0))
+        self.assertFalse(nb.should_run(self.cfg, self.at(3, 30, day=11), state, today_done=False))
+        self.assertTrue(nb.should_run(self.cfg, self.at(5, 0, day=11), state, today_done=False))
+
+    def test_a_reset_time_more_than_a_day_ahead_is_ignored(self):
+        state = self.limited(self.at(8, 0, day=11))
+        self.assertTrue(nb.should_run(self.cfg, self.at(7, 17), state, today_done=False))
+
+    def test_a_garbage_reset_time_is_ignored(self):
+        for value in ("soon", "2027-01-10T20:54:00", 12, None):
+            with self.subTest(value=value):
+                state = self.state(1, 6, 17, kind="export_rate_limited")
+                state["not_before_utc"] = value
+                self.assertTrue(nb.should_run(self.cfg, self.at(7, 17), state, today_done=False))
+
 
 class TestLoop(unittest.TestCase):
     """Simulates whole days minute by minute; a spawn writes today's file like a real run would."""
@@ -1174,10 +1236,64 @@ class TestLoop(unittest.TestCase):
         runs = self.simulate(datetime(2027, 1, 10, 15, 0, tzinfo=NY), 1)
         self.assert_runs(runs, [("2027-01-10", "15:00")])
 
-    def test_logs_zone_and_next_run(self):
+    def test_logs_zone_and_next_attempt(self):
         self.simulate(datetime(2027, 1, 10, 0, 0, tzinfo=NY), 1)
         self.assertIn(TZ, self.out.getvalue())
-        self.assertIn("2027-01-10T03:30:00-05:00", self.out.getvalue())
+        self.assertIn("daily at 03:30, next attempt 2027-01-10T03:30-05:00", self.out.getvalue())
+
+    def simulate_outcomes(self, start_local, hours, outcomes):
+        """Like simulate(), but each run ends as the next outcome: "ok", a failure kind, or
+        ("export_rate_limited", minutes), writing state.json the way once() does."""
+        clock = FakeClock(start_local.astimezone(timezone.utc))
+        runs, outcomes = [], list(outcomes)
+
+        def spawn():
+            now = clock.now(TZ)
+            runs.append(now)
+            state = nb.load_state(self.dest)
+            if state.get("date") != now.date().isoformat():
+                state = {"date": now.date().isoformat(), "attempts": 0}
+            state.update(attempts=state["attempts"] + 1, last_attempt_utc=now.astimezone(timezone.utc).isoformat())
+            state.pop("not_before_utc", None)
+            outcome = outcomes.pop(0)
+            kind, minutes = outcome if isinstance(outcome, tuple) else (outcome, None)
+            state["last_kind"] = kind
+            if minutes:
+                state["not_before_utc"] = (now + timedelta(minutes=minutes)).astimezone(timezone.utc).isoformat()
+            nb.save_state(self.dest, state)
+            if kind == "ok":
+                (self.dest / "daily").mkdir(parents=True, exist_ok=True)
+                (self.dest / "daily" / nb.daily_name(now.date())).write_bytes(b"x")
+                return 0
+            return 1
+
+        nb.loop(self.cfg, clock, spawn, nb.Logger(stream=self.out), max_iterations=hours * 60)
+        return runs
+
+    def test_a_daily_export_limit_is_retried_when_it_resets(self):
+        start = datetime(2027, 1, 10, 6, 17, tzinfo=NY)
+        runs = self.simulate_outcomes(start, 16, [("export_rate_limited", 877), "ok"])
+        self.assert_runs(runs, [("2027-01-10", "06:17"), ("2027-01-10", "20:54")])
+        self.assertIn("backup run exited with 1; next attempt 2027-01-10T20:54-05:00", self.out.getvalue())
+        self.assertIn("backup run exited with 0; next attempt 2027-01-11T03:30-05:00", self.out.getvalue())
+
+    def test_logs_the_hourly_retry_after_an_ordinary_failure(self):
+        start = datetime(2027, 1, 10, 3, 0, tzinfo=NY)
+        runs = self.simulate_outcomes(start, 2, ["server_error", "ok"])
+        self.assert_runs(runs, [("2027-01-10", "03:30"), ("2027-01-10", "04:30")])
+        self.assertIn("backup run exited with 1; next attempt 2027-01-10T04:30-05:00", self.out.getvalue())
+
+    def test_logs_tomorrow_after_a_cookie_failure(self):
+        start = datetime(2027, 1, 10, 3, 0, tzinfo=NY)
+        runs = self.simulate_outcomes(start, 2, ["auth"])
+        self.assert_runs(runs, [("2027-01-10", "03:30")])
+        self.assertIn("backup run exited with 1; next attempt 2027-01-11T03:30-05:00", self.out.getvalue())
+
+    def test_logs_tomorrow_after_the_last_attempt(self):
+        start = datetime(2027, 1, 10, 3, 0, tzinfo=NY)
+        runs = self.simulate_outcomes(start, 4, ["server_error"] * 3)
+        self.assertEqual(len(runs), 3)
+        self.assertIn("backup run exited with 1; next attempt 2027-01-11T03:30-05:00", self.out.getvalue())
 
 
 class TestRunChild(unittest.TestCase):

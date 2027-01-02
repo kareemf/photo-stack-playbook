@@ -499,11 +499,11 @@ It uses Notion's internal export endpoints, signed in with your browser's sessio
 4. `mkdir -p /volume1/photos/backups/notion`: the container won't create it, so a wrong path fails loudly instead of filling the wrong disk.
 5. `make notion up`, then a first run: `docker exec notion_backup python /scripts/notion_backup.py once`
 
-**Alerts.** Each run pings the check's `/start`, then success (size and page count) or `/fail` with a reason. The phone alert shows only the check name; the reason is in the check's event log on healthchecks.io. If the NAS was off at 03:30, the job catches up when it's back, with up to 3 attempts a day at least an hour apart. Common reasons:
+**Alerts.** Each run pings the check's `/start`, then success (size and page count) or `/fail` with a reason. The phone alert shows only the check name; the reason is in the check's event log on healthchecks.io. If the NAS was off at 03:30, the job catches up when it's back, with up to 3 attempts a day at least an hour apart. The container log's `next attempt` line (after startup and after each run) says when the next one is. Common reasons:
 - `auth failed: refresh NOTION_TOKEN_V2 in notion.env` or `file download denied: refresh NOTION_FILE_TOKEN in notion.env`: a cookie expired or you logged out. No more automatic attempts that day.
 - `NOTION_SPACE_ID not found for this login`: the ID in `.env` is wrong, or the cookie belongs to another Notion account. No more automatic attempts that day.
 - `Notion's export limit reached (3 per 60 min)`: there were other exports in the past hour, such as manual runs. The next attempt, an hour later, normally works.
-- `Notion's export limit reached (5 per 1440 min)`: there were 5 exports in the past 24 hours, such as test runs. The day's other attempts fail the same way, and the next day's run normally works. To back up sooner, run the manual command from step 5 once the reset time in the reason has passed.
+- `Notion's export limit reached (5 per 1440 min)`: there were 5 exports in the past 24 hours, such as test runs. The job waits until the limit resets (the reason says when) and tries again then, so the day's backup usually still happens later that day.
 - `Notion refused the export` or `export download refused … by a host other than Notion's file host`: the cookie works, but Notion or the download link said no. The job retries; if it persists, check the account can export the workspace.
 - `export shrank by more than 50%`: the export is kept, but nothing is pruned that day. Check Notion for a mass deletion; if the shrink was intended, the next day's run clears the alert.
 - `blocked by Notion`, `rate limited by Notion`, `network error`, `Notion server error`: usually transient. The job retries.
@@ -512,7 +512,7 @@ It uses Notion's internal export endpoints, signed in with your browser's sessio
 
 **Refreshing the cookies** (about once a year, or after logging out): copy fresh `token_v2` and `file_token` values into `notion.env`, then `docker restart notion_backup`. A restart is needed because a single-file bind mount keeps showing the old file when an editor replaces it. To retry the same day, run the manual command from step 5.
 
-**Restoring.** The exports are root-owned and mode 600, so copy one out through the container:
+**Restoring.** The exports are root-owned and mode 600, so copy one out through the container. The NAS has no `unzip`, so extract with Python's built-in zip module (`7z x` also works):
 ```sh
 d=$(mktemp -d /tmp/notion-restore.XXXXXX)   # private folder; /tmp is a RAM disk, cleared on reboot
 docker cp notion_backup:/backups/daily/notion-2027-01-10.zip "$d/"
