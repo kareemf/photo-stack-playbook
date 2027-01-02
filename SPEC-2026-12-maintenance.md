@@ -94,7 +94,7 @@ Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 - [x] Uptime Kuma live (claimed 2026-12-30): Pushover notifications; 9 monitors (Immich API internal + public, immich_server/postgres/redis/ML, cloudflared, caddy, tailscale), all green
 - [x] Healthchecks.io (free): `nas` (10m/30m, pinged every 10m) + `immich-backup` (1d/3h); heartbeat container live since 2026-12-30 15:05 EST, both pings succeeding
 - [x] Pushover integration subscribed + attached to both checks (user)
-- [ ] (deferred by user 2026-12-31: rely on the Healthchecks/Kuma alerts for now) UGOS native notifications: disk/SMART, RAID (now also needed for the Volume 2 mirror, Phase 6a step 5), system updates. 2026-12-31: Logs → Notification → policy is enabled (Serious + Warning, all modules), and the records show "Storage Pool 2 has degraded" during the mirror sync. But delivery needs a "receiving source" in the Notification Center, which seems to be the UGREEN NAS mobile app (not installed). Next: install the app and see whether push requires UGREENlink or a UGREEN cloud account (UGREENlink stays off, Phase 6). If it does, cover SMART another way. RAID dropouts are already covered by the heartbeat `raid` check. UGOS has no readable version file (it only logs `OS_VERSION=` to syslog during updates), so a DIY update-available alert isn't worth building; rely on the UGOS update policy plus Kuma/Healthchecks for reboots
+- [x] (closed 2027-01-02: can't be set up or tested; SMART moves to Phase 10) UGOS native notifications: disk/SMART, RAID (now also needed for the Volume 2 mirror, Phase 6a step 5), system updates. 2026-12-31: Logs → Notification → policy is enabled (Serious + Warning, all modules), and the records show "Storage Pool 2 has degraded" during the mirror sync. But delivery needs a "receiving source" in the Notification Center, which seems to be the UGREEN NAS mobile app (not installed). Next: install the app and see whether push requires UGREENlink or a UGREEN cloud account (UGREENlink stays off, Phase 6). If it does, cover SMART another way. RAID dropouts are already covered by the heartbeat `raid` check. UGOS has no readable version file (it only logs `OS_VERSION=` to syslog during updates), so a DIY update-available alert isn't worth building; rely on the UGOS update policy plus Kuma/Healthchecks for reboots **2027-01-02:** user installed the UGREEN NAS app. Its only push setting is "Announce notifications" (important device/account security notifications), already on; neither the app nor UGOS web has a receiver choice or a test button. Left on as a best-effort backup. RAID is covered by the heartbeat; SMART (early drive-failure warnings) by Phase 10; UGOS updates stay a manual check (see above).
 - [x] Kuma's Pushover device field was `nas` (limits delivery to a device with that name); cleared by user 2026-12-30. Suggested: priority High + Default enabled
 - [x] Test alerts fired 2026-12-30: Diun test, Watchtower startup message, Healthchecks down→up for both checks (user confirmed), Uptime Kuma down events during the PG19 upgrade
 
@@ -227,6 +227,43 @@ Risks:
 - You lock out your own phone when Access goes live → headers go on first, and the LAN URL and Tailscale still work.
 - A leaked service token gets someone past Access → they still need an Immich login. Tokens are per person and revocable.
 - Access or the tunnel misbehaves → the LAN URL and Tailscale still reach Immich, and removing the Access application restores today's behavior.
+
+### Phase 10 — SMART alerts with Scrutiny (plan 2027-01-02, awaiting approval)
+Why: UGOS push can't be configured (Phase 5). The heartbeat's `raid` check only fires after a drive has dropped out; SMART can warn days or weeks earlier. The NAS has no `smartctl`, so the check runs in a container. The user chose Scrutiny; Pushover app `nas-scrutiny` created, token stored as `PUSHOVER_TOKEN_SCRUTINY` in the NAS `.env` (backed up).
+
+Image: `ghcr.io/analogj/scrutiny:v0.11-omnibus` (web UI + collector + InfluxDB in one container; v0.11.0 released 2026-12-16). Minor tag, so Watchtower applies patches; a move to v0.12 is a manual bump.
+
+Drives (7): `sda`–`sdd` (4× Seagate 8 TB, RAID6 `/volume1`), `nvme0n1` and `nvme1n1` (1 TB, `/volume2` mirror), `nvme2n1` (128 GB UGOS system drive).
+
+Files:
+- `compose/monitoring.yml`: new `scrutiny` service.
+  - `cap_add: SYS_RAWIO, SYS_ADMIN` (SYS_ADMIN only for NVMe; try without it first and keep it only if NVMe reads fail)
+  - `devices`: the 7 drives above; `/run/udev:/run/udev:ro`
+  - volumes: `${SCRUTINY_DATA_LOCATION}/config` and `/influxdb` (NAS: `/volume2/scratch/scrutiny`, NVMe mirror). Losing it loses only history.
+  - port `8090:8080` (8080 is Caddy's). LAN and Tailscale only: no tunnel route, InfluxDB's 8086 not published.
+  - env: `TZ`, `COLLECTOR_CRON_SCHEDULE: "30 1 * * *"` (daily, before the 02:00 Immich backup), `SCRUTINY_NOTIFY_URLS: pushover://shoutrrr:${PUSHOVER_TOKEN_SCRUTINY}@${PUSHOVER_USER_KEY}/?title=…`
+  - Scrutiny's own alerts also cover a missed daily collection and smartctl errors (both on by default), so a silently broken collector still alerts.
+- `.env.example`: `PUSHOVER_TOKEN_SCRUTINY`, `SCRUTINY_DATA_LOCATION` placeholders.
+- `README.md`: monitoring section (what Scrutiny covers, `http://<nas>:8090`, how to test an alert); Kuma monitor list.
+- `RUNBOOK-rebuild-volume2.md`: Scrutiny history is in the "lost, rebuilds itself" list.
+- `OPS-LOG-2026-12.md`: every command.
+
+Steps:
+- [ ] 1. Compose + env changes on a branch; `docker compose config` validates
+- [ ] 2. On the NAS: create the data folder, `docker compose … up -d scrutiny` (only this service)
+- [ ] 3. Verify: `docker exec scrutiny smartctl --scan` lists all 7 drives; run the collector once by hand (`scrutiny-collector-metrics run`); the dashboard shows 7 drives with a status
+- [ ] 4. Test alert: `POST /api/health/notify` → arrives from `nas-scrutiny` as an iOS notification (user confirms)
+- [ ] 5. Review the first results: any drive already "warn" or "failed"? Dashboard Settings → notify level (default: failed only; decide with the user whether warnings should also notify)
+- [ ] 6. User: Uptime Kuma Docker Container monitor for `scrutiny`
+- [ ] 7. Docs, ops log, merge to `main`, deploy the repo copy to the NAS
+
+Risks:
+- Raw disk access: SYS_RAWIO (+ SYS_ADMIN for NVMe) plus the block devices means a compromised container could write to the disks. Mitigations: official image, pinned minor tag, no public route, no Docker socket, LAN-only port.
+- The web UI has no login. Anyone on the LAN or tailnet can see drive details and change Scrutiny's settings (not the disks). Acceptable on this network; same as Kuma's status page.
+- Seagate raw SMART values look alarming (packed counters). Scrutiny decodes them, but expect to review the first report before trusting warnings (step 5).
+- Drive letters can shift after a drive swap; Scrutiny tracks drives by serial/WWN, so history survives, but the `devices` list must still name every drive.
+
+Rollback: `docker compose --env-file .env -f compose/monitoring.yml rm -sf scrutiny`, revert the compose change, delete `/volume2/scratch/scrutiny`. Nothing else depends on it.
 
 ## Pending recreate (apply after next NAS update/reboot)
 

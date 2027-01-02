@@ -16,3 +16,12 @@
   max_tags: 5
   include_tags:
     - ^3\.13\.\d+-alpine$
+
+# Scrutiny (compose/monitoring.yml) has raw disk access, so it's pinned by digest and opts out of
+# Watchtower. Notify on new releases so the pin gets bumped by hand.
+- name: ghcr.io/analogj/scrutiny:v0.11.0-omnibus
+  watch_mode: all
+  sort_tags: semver
+  max_tags: 5
+  include_tags:
+    - ^v\d+\.\d+\.\d+-omnibus$

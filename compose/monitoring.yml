@@ -7,6 +7,10 @@
 #                Reads container state through socket-proxy (Docker host "nas" = tcp://socket-proxy:2375).
 #                ⚠️ First start shows a setup page where anyone on the LAN can create the admin
 #                account. Claim it immediately at http://<nas>:3001 after the first `make monitoring up`.
+# - scrutiny:    SMART health of every drive (early failure warnings, before RAID drops a member).
+#                Dashboard at http://<nas>:8090 (LAN/Tailscale only). Alerts -> Pushover app "nas-scrutiny".
+#                If a drive dies or is pulled, remove it from `devices` below: Docker won't start the
+#                container while a listed device node is missing.
 name: photostack
 
 services:
@@ -40,6 +44,45 @@ services:
     # Kuma's "Docker Container" monitors go through socket-proxy instead, which only allows reads.
     depends_on:
       - socket-proxy
+
+  # Reads SMART data from every drive daily and alerts on failing attributes.
+  # Raw disk access (SYS_RAWIO, SYS_ADMIN for NVMe, the device nodes) is close to host root, so:
+  # exact version pinned by digest, no Watchtower (Diun announces new releases, compose/diun/images.yml),
+  # no public route, no Docker socket.
+  scrutiny:
+    container_name: scrutiny
+    image: ghcr.io/analogj/scrutiny:v0.11.0-omnibus@sha256:076dcf959cc4565ad5d401d75132ea019a42a7e539ec95a6d6b68f88e7f82b5e
+    restart: unless-stopped
+    labels:
+      com.centurylinklabs.watchtower.enable: "false"
+    cap_add:
+      - SYS_RAWIO
+      - SYS_ADMIN   # NVMe SMART reads need it (upstream docs)
+    devices:
+      - /dev/sda        # 4x 8 TB, RAID6 (/volume1)
+      - /dev/sdb
+      - /dev/sdc
+      - /dev/sdd
+      - /dev/nvme0      # NVMe: controller devices, not nvmeXn1 (upstream docs). 1 TB, /volume2 mirror
+      - /dev/nvme1      # 1 TB, /volume2 mirror
+      - /dev/nvme2      # 128 GB UGOS system drive
+    ports:
+      - "8090:8080"     # web UI (8080 is Caddy's). InfluxDB's 8086 stays unpublished.
+    volumes:
+      - /run/udev:/run/udev:ro
+      - "${SCRUTINY_DATA_LOCATION:-./scrutiny}/config:/opt/scrutiny/config"
+      - "${SCRUTINY_DATA_LOCATION:-./scrutiny}/influxdb:/opt/scrutiny/influxdb"
+    environment:
+      TZ: "${TZ:-America/New_York}"
+      COLLECTOR_CRON_SCHEDULE: "30 1 * * *"   # daily 01:30, before the 02:00 Immich backup
+      # One URL, no spaces (Scrutiny splits this value on whitespace). It sets its own title.
+      SCRUTINY_NOTIFY_URLS: "pushover://shoutrrr:${PUSHOVER_TOKEN_SCRUTINY}@${PUSHOVER_USER_KEY}/"
+      # Fixed period, so "no SMART upload for 26.4h" alerts from the first upload on
+      # (the default estimates it from 3 evenly spaced uploads).
+      SCRUTINY_NOTIFY_UPLOAD_PERIOD: "24h"
+      # Replace InfluxDB's built-in default credentials (set on first start only).
+      SCRUTINY_WEB_INFLUXDB_INIT_PASSWORD: "${SCRUTINY_INFLUXDB_PASSWORD}"
+      SCRUTINY_WEB_INFLUXDB_TOKEN: "${SCRUTINY_INFLUXDB_TOKEN}"
 
   # Filters the Docker API down to read-only container/info requests, for Uptime Kuma.
   # No published port: reachable only on photo_net. Watchtower keeps its own full socket (it must).
