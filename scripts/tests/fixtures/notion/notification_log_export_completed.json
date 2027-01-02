@@ -1,0 +1,20 @@
+{
+  "notificationIds": ["00000000-0000-4000-8000-0000000000c3"],
+  "discussionIdToExpansionStartPointMap": {},
+  "recordMap": {
+    "__version__": 3,
+    "notification": {
+      "00000000-0000-4000-8000-0000000000c3": {"spaceId": "00000000-0000-4000-8000-000000000001", "value": {"value": {
+        "id": "00000000-0000-4000-8000-0000000000c3", "type": "export-completed", "activity_id": "00000000-0000-4000-8000-0000000000a3",
+        "space_id": "00000000-0000-4000-8000-000000000001", "user_id": "00000000-0000-4000-8000-0000000000bb", "end_time": "__START_MS__", "read": false, "emailed": false}, "role": "editor"}}
+    },
+    "activity": {
+      "00000000-0000-4000-8000-0000000000a3": {"spaceId": "00000000-0000-4000-8000-000000000001", "value": {"value": {
+        "id": "00000000-0000-4000-8000-0000000000a3", "version": 1, "index": 0, "type": "export-completed",
+        "parent_table": "space", "parent_id": "00000000-0000-4000-8000-000000000001", "space_id": "00000000-0000-4000-8000-000000000001",
+        "start_time": "__START_MS__", "end_time": "__START_MS__", "invalid": false,
+        "edits": [{"link": "__EXPORT_URL__", "type": "export-completed", "space_id": "00000000-0000-4000-8000-000000000001", "timestamp": 1799570700000}],
+        "shard_id": 1, "context_id": "00000000-0000-4000-8000-0000000000e1"}, "role": "reader"}}
+    }
+  }
+}

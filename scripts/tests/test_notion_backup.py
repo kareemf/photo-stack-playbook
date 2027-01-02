@@ -37,7 +37,7 @@ OUTPUT_KEY = "00000000-0000-4000-8000-0000000000aa"
 USER_ID = "00000000-0000-4000-8000-0000000000bb"
 SPACES = "/api/v3/getSpaces"
 ENQUEUE = "/api/v3/enqueueExportSpace"
-POLL = "/api/v3/syncRecordValuesMain"
+NOTIFS = "/api/v3/getNotificationLogV2"
 # Sentinels: if either ever shows up in a log line or a ping body, a secret leaked.
 TOKEN = "SENTINEL-token-v2-7f3a9c"
 FILE_TOKEN = "SENTINEL-file-token-2b8e1d"
@@ -170,13 +170,22 @@ def nested_zip(parts=2, pages_per_part=2):
     return make_zip({f"Export-0123-Part-{i + 1}.zip": page_zip(pages_per_part) for i in range(parts)})
 
 
-def task_output(inner=None):
-    """A syncRecordValuesMain reply for the export's task_output record; inner=None means just queued."""
-    record = {"id": OUTPUT_KEY, "version": 1, "eventName": "partitionedExportSpace", "lifecycle": "in_progress"}
-    if inner is not None:
-        record["value"] = inner
-    return {"recordMap": {"__version__": 3, "task_output": {
-        OUTPUT_KEY: {"spaceId": SPACE_ID, "value": {"value": record, "role": "reader"}}}}}
+START_MS = 1799569800000  # BackupTestCase.START (2027-01-10 08:30 UTC) in epoch ms
+
+
+def activity(kind="export-completed", link=None, start_ms=START_MS + 15 * 60_000, space=SPACE_ID,
+             parent_table="space", role="reader", nested=2):
+    """One activity record as getNotificationLogV2 returns it (seen nesting: record.value.value)."""
+    value = {"id": f"act-{kind}-{start_ms}", "type": kind, "parent_table": parent_table, "parent_id": space,
+             "space_id": space, "start_time": str(start_ms), "end_time": str(start_ms),
+             "edits": [{"link": link, "type": kind, "space_id": space, "timestamp": start_ms}] if link else []}
+    wrapped = value if nested == 1 else {"value": value, "role": role}
+    return {"spaceId": space, "value": wrapped}
+
+
+def notification_log(*activities):
+    return {"notificationIds": [], "recordMap": {"__version__": 3, "notification": {},
+                                                 "activity": {f"a{i}": a for i, a in enumerate(activities)}}}
 
 
 # --- base test case -----------------------------------------------------------------------------
@@ -218,16 +227,17 @@ class BackupTestCase(unittest.TestCase):
 
     def export_ok(self, data, path="/f/t/export.zip", url=None):
         self.api.route("POST", ENQUEUE, Resp(200, fixture("enqueue_export_space_response.json")))
-        self.api.route("POST", POLL,
-                       Resp(200, fixture("task_output_queued.json")),
-                       Resp(200, fixture("task_output_in_progress.json")),
-                       Resp(200, self.complete_output(url or self.files.origin + path)))
+        self.api.route("POST", NOTIFS,
+                       Resp(200, fixture("notification_log_before.json")),
+                       Resp(200, self.export_completed(url or self.files.origin + path)))
         self.files.route("GET", path, Resp(200, data, {"Content-Type": "application/zip"}))
 
-    @staticmethod
-    def complete_output(url):
-        text = (FIXTURES / "task_output_complete.json").read_text().replace("__EXPORT_URL__", url)
-        return json.loads(text)
+    def export_completed(self, url, start_ms=None):
+        """The fixture's export-completed activity, finishing 15 minutes after this test's clock."""
+        if start_ms is None:
+            start_ms = int(self.clock.utc.timestamp() * 1000) + 15 * 60_000
+        text = (FIXTURES / "notification_log_export_completed.json").read_text()
+        return json.loads(text.replace("__EXPORT_URL__", url).replace("__START_MS__", str(start_ms)))
 
     def api_calls(self, path):
         return [r for r in self.api.requests if r["path"] == path]
@@ -283,8 +293,8 @@ class TestSuccess(BackupTestCase):
     def test_calls_notion_in_the_browsers_order(self):
         self.export_ok(page_zip())
         self.run_backup()
-        self.assertEqual([p for p in self.api.paths() if p != POLL][:2], [SPACES, ENQUEUE])
-        self.assertEqual(len(self.api_calls(POLL)), 3)
+        self.assertEqual([p for p in self.api.paths() if p != NOTIFS], [SPACES, ENQUEUE])
+        self.assertEqual(len(self.api_calls(NOTIFS)), 2)
 
     def test_enqueue_payload_matches_fixture(self):
         self.export_ok(page_zip())
@@ -294,18 +304,16 @@ class TestSuccess(BackupTestCase):
         self.assertEqual(json.loads(enqueue[0]["body"]), fixture("enqueue_export_space_request.json"))
         self.assertEqual(enqueue[0]["headers"]["content-type"], "application/json")
 
-    def test_poll_reads_the_task_output_record(self):
+    def test_poll_reads_the_notification_log(self):
         self.export_ok(page_zip())
         self.run_backup()
-        self.assertEqual(json.loads(self.api_calls(POLL)[0]["body"]), {
-            "requests": [{"pointer": {"table": "task_output", "id": OUTPUT_KEY, "spaceId": SPACE_ID}, "version": -1}],
-            "spacePointer": {"table": "space", "id": SPACE_ID},
-        })
+        self.assertEqual(json.loads(self.api_calls(NOTIFS)[0]["body"]),
+                         {"spaceId": SPACE_ID, "size": 20, "type": "unread_and_read", "variant": "no_grouping"})
 
     def test_export_calls_carry_the_browsers_space_and_user_headers(self):
         self.export_ok(page_zip())
         self.run_backup()
-        for req in self.api_calls(ENQUEUE) + self.api_calls(POLL):
+        for req in self.api_calls(ENQUEUE) + self.api_calls(NOTIFS):
             self.assertEqual(req["headers"].get("x-notion-space-id"), SPACE_ID)
             self.assertEqual(req["headers"].get("x-notion-active-user-header"), USER_ID)
             self.assertEqual(req["headers"].get("notion-audit-log-platform"), "web")
@@ -351,18 +359,28 @@ class TestSuccess(BackupTestCase):
         self.run_backup()
         self.assertTrue(self.clock.sleeps)  # polled through the injected clock
 
-    def test_poll_without_the_record_yet_keeps_polling(self):
+    def test_only_a_new_workspace_export_of_this_space_counts(self):
         self.export_ok(page_zip())
-        self.api.route("POST", POLL,
-                       Resp(200, {"recordMap": {"__version__": 3}}), Resp(200, {"recordMap": {"task_output": {}}}),
-                       Resp(200, self.complete_output(self.files.origin + "/f/t/export.zip")))
+        url = self.files.origin + "/f/t/export.zip"
+        elsewhere = self.other.origin + "/wrong.zip"
+        self.api.route("POST", NOTIFS, Resp(200, notification_log(
+            activity(link=elsewhere, start_ms=START_MS - 3600_000),                        # an older export
+            activity(link=elsewhere, parent_table="block"),                                 # a page export
+            activity(link=elsewhere, space="00000000-0000-4000-8000-0000000000dd"),        # another space
+            activity(kind="commented"),
+            {"spaceId": SPACE_ID, "value": {"role": "none"}},                               # unreadable
+        )), Resp(200, self.export_completed(url)))
         self.assertEqual(self.run_backup().pages, 3)
+        self.assertEqual(self.other.requests, [])
 
-    def test_unknown_progress_types_keep_polling(self):
+    def test_newest_matching_export_wins(self):
         self.export_ok(page_zip())
-        self.api.route("POST", POLL, Resp(200, task_output({"type": "partitioning"})),
-                       Resp(200, self.complete_output(self.files.origin + "/f/t/export.zip")))
+        url = self.files.origin + "/f/t/export.zip"
+        self.api.route("POST", NOTIFS, Resp(200, notification_log(
+            activity(link=self.other.origin + "/earlier.zip", start_ms=START_MS + 60_000),
+            activity(link=url, start_ms=START_MS + 120_000))))
         self.assertEqual(self.run_backup().pages, 3)
+        self.assertEqual(self.other.requests, [])
 
     def test_once_pings_start_then_success_with_size_and_pages(self):
         self.export_ok(page_zip(3))
@@ -599,8 +617,10 @@ class TestFailures(BackupTestCase):
 
     def test_task_failure(self):
         self.api.route("POST", ENQUEUE, Resp(200, fixture("enqueue_export_space_response.json")))
-        self.api.route("POST", POLL, Resp(200, task_output({"type": "failure", "error": "Export failed"})))
-        self.assert_fails("task_failed")
+        for kind in ("export-failed", "export-error"):
+            with self.subTest(kind=kind):
+                self.api.route("POST", NOTIFS, Resp(200, notification_log(activity(kind=kind))))
+                self.assert_fails("task_failed")
 
     def test_write_failure(self):
         self.export_ok(page_zip())
@@ -609,7 +629,7 @@ class TestFailures(BackupTestCase):
 
     def test_success_without_export_url(self):
         self.api.route("POST", ENQUEUE, Resp(200, fixture("enqueue_export_space_response.json")))
-        self.api.route("POST", POLL, Resp(200, task_output({"type": "complete", "pagesExported": 3})))
+        self.api.route("POST", NOTIFS, Resp(200, notification_log(activity(link=None))))
         self.assert_fails("no_export_url")
 
     def test_enqueue_without_output_key_is_a_bad_response(self):
@@ -619,62 +639,42 @@ class TestFailures(BackupTestCase):
     def test_export_timeout_uses_the_fake_clock(self):
         self.set_cfg(export_timeout_min=1)
         self.api.route("POST", ENQUEUE, Resp(200, fixture("enqueue_export_space_response.json")))
-        self.api.route("POST", POLL, Resp(200, fixture("task_output_in_progress.json")))
+        self.api.route("POST", NOTIFS, Resp(200, fixture("notification_log_before.json")))
         fail = self.assert_fails("timeout")
-        self.assertIn("still in progress after 1 min", fail.reason)
+        self.assertIn("not ready after 1 min", fail.reason)
         self.assertGreaterEqual(sum(self.clock.sleeps), 60)
 
-    def test_export_that_never_appears_is_reported_as_an_api_change(self):
-        self.set_cfg(export_timeout_min=1)
-        self.api.route("POST", ENQUEUE, Resp(200, fixture("enqueue_export_space_response.json")))
-        for reply in ({"recordMap": {"task_output": {}}},
-                      {"recordMap": {"task_output": {OUTPUT_KEY: {"spaceId": SPACE_ID, "value": {"role": "none"}}}}},
-                      task_output(None)):
-            with self.subTest(reply=reply):
-                self.api.route("POST", POLL, Resp(200, reply))
-                fail = self.assert_fails("never_started")
-                self.assertIn("API change", fail.reason)
-
-    def test_failure_types_and_lifecycles_fail_the_run(self):
-        self.api.route("POST", ENQUEUE, Resp(200, fixture("enqueue_export_space_response.json")))
-        for kind in ("failure", "failed", "error"):
-            with self.subTest(type=kind):
-                self.api.route("POST", POLL, Resp(200, task_output({"type": kind})))
-                self.assert_fails("task_failed")
-        for lifecycle in ("failed", "failure", "error", "canceled", "cancelled", "aborted", "expired"):
-            with self.subTest(lifecycle=lifecycle):
-                reply = task_output(None)
-                reply["recordMap"]["task_output"][OUTPUT_KEY]["value"]["value"]["lifecycle"] = lifecycle
-                self.api.route("POST", POLL, Resp(200, reply))
-                self.assert_fails("task_failed")
+    def test_default_export_timeout_is_an_hour(self):
+        self.assertEqual(nb.Config(space_id=SPACE_ID, token_v2="t", file_token="f", dest=self.dest, tz=TZ).export_timeout_min, 60)
 
     def test_single_nesting_shape_is_understood(self):
         self.export_ok(page_zip())
         url = self.files.origin + "/f/t/export.zip"
-        self.api.route("POST", POLL, Resp(200, {"recordMap": {"task_output": {OUTPUT_KEY: {"value": {
-            "id": OUTPUT_KEY, "lifecycle": "in_progress",
-            "value": {"type": "complete", "exportURL": url, "pagesExported": 3}}}}}}))
+        self.api.route("POST", NOTIFS, Resp(200, notification_log(activity(link=url, nested=1))))
         self.assertEqual(self.run_backup().pages, 3)
 
     def test_malformed_poll_replies_are_bad_responses(self):
         self.api.route("POST", ENQUEUE, Resp(200, fixture("enqueue_export_space_response.json")))
-        for reply in ({"ok": True}, [], {"recordMap": []}, {"recordMap": {"task_output": [1]}},
-                      {"recordMap": {"task_output": "x"}}, {"recordMap": {"task_output": {OUTPUT_KEY: "x"}}}):
+        for reply in ({"ok": True}, [], {"recordMap": []}, {"recordMap": {"activity": [1]}},
+                      {"recordMap": {"activity": "x"}}):
             with self.subTest(reply=reply):
-                self.api.route("POST", POLL, Resp(200, reply))
+                self.api.route("POST", NOTIFS, Resp(200, reply))
                 self.assert_fails("bad_response")
 
-    def test_progress_is_logged_with_safe_values_only(self):
+    def test_odd_activity_records_are_skipped(self):
         self.export_ok(page_zip())
-        self.api.route("POST", POLL,
-                       Resp(200, task_output({"type": "progress", "exportedCount": 12})),
-                       Resp(200, task_output({"type": "<b>odd type</b>", "exportedCount": "many"})),
-                       Resp(200, self.complete_output(self.files.origin + "/f/t/export.zip")))
+        url = self.files.origin + "/f/t/export.zip"
+        odd = notification_log(activity(link=url))
+        odd["recordMap"]["activity"].update({"x": "x", "y": None, "z": {"value": {"value": {"type": 7}}},
+                                             "t": activity(link=url, start_ms="soon")})
+        self.api.route("POST", NOTIFS, Resp(200, odd))
+        self.assertEqual(self.run_backup().pages, 3)
+
+    def test_wait_is_logged_without_the_link(self):
+        self.export_ok(page_zip())
         self.run_backup()
         log = self.out.getvalue()
-        self.assertIn("lifecycle=in_progress type=progress exported=12", log)
-        self.assertIn("type=? exported=?", log)
-        self.assertNotIn("odd type", log)
+        self.assertIn("export ready after", log)
         self.assertNotIn("/f/t/export.zip", log)
 
     def test_truncated_download_is_retried_then_fails_and_leaves_nothing(self):
@@ -1107,7 +1107,7 @@ class TestShouldRun(unittest.TestCase):
         self.assertTrue(nb.should_run(self.cfg, self.at(4, 30), state, today_done=False))
 
     def test_download_and_export_denials_keep_normal_retries(self):
-        for kind in ("download_denied", "export_denied", "never_started"):
+        for kind in ("download_denied", "export_denied", "timeout"):
             with self.subTest(kind=kind):
                 state = self.state(1, 3, 30, kind=kind)
                 self.assertTrue(nb.should_run(self.cfg, self.at(4, 30), state, today_done=False))

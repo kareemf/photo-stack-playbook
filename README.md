@@ -505,8 +505,9 @@ It uses Notion's internal export endpoints, signed in with your browser's sessio
 - `Notion's export limit reached (3 per 60 min)`: there were other exports in the past hour, such as manual runs. The next attempt, an hour later, normally works.
 - `Notion refused the export` or `export download refused … by a host other than Notion's file host`: the cookie works, but Notion or the download link said no. The job retries; if it persists, check the account can export the workspace.
 - `export shrank by more than 50%`: the export is kept, but nothing is pruned that day. Check Notion for a mass deletion; if the shrink was intended, the next day's run clears the alert.
-- `blocked by Notion`, `rate limited by Notion`, `network error`, `Notion server error`, `export still in progress after N min`: usually transient. The job retries; if a big workspace keeps hitting the time limit, raise `NOTION_EXPORT_TIMEOUT_MIN` in `.env`.
-- `export never started`, `export finished without a download link`, `unexpected response from Notion` or `unexpected HTTP N from Notion`: Notion probably changed its export API. The container log shows each `export status:` step. See "Notion's export API changed" below.
+- `blocked by Notion`, `rate limited by Notion`, `network error`, `Notion server error`: usually transient. The job retries.
+- `export not ready after N min`: no `export-completed` notification arrived in time. The first export (533 MB) took about 15 minutes; if a growing workspace keeps hitting the limit, raise `NOTION_EXPORT_TIMEOUT_MIN` in `.env` (default 60). If it happens with a small workspace, Notion probably changed its export API.
+- `export finished without a download link`, `unexpected response from Notion` or `unexpected HTTP N from Notion`: Notion probably changed its export API. See "Notion's export API changed" below.
 
 **Refreshing the cookies** (about once a year, or after logging out): copy fresh `token_v2` and `file_token` values into `notion.env`, then `docker restart notion_backup`. A restart is needed because a single-file bind mount keeps showing the old file when an editor replaces it. To retry the same day, run the manual command from step 5.
 
@@ -517,7 +518,7 @@ cd /tmp && unzip notion-2027-01-10.zip
 ```
 Larger workspaces come as a zip of `Export-…-Part-N.zip` files: unzip each part too. Pages are Markdown files and databases are CSVs, with attachments next to them. Restoring into Notion itself is manual and out of scope.
 
-**Notion emails.** Each export may trigger a "your export is ready" email from Notion. If it does, filter it in your mail client.
+**Notion emails and inbox.** Each export adds an "export completed" notification to your Notion inbox, and may send a "your export is ready" email. If the email comes, filter it in your mail client.
 
 **Tests.** `python3 -m unittest discover -s scripts/tests -p 'test_*.py'` (fake Notion and Healthchecks servers on 127.0.0.1, no real sleeping). To run them in the pinned image on the NAS:
 ```sh
@@ -536,7 +537,7 @@ curl -fsSI -H "Authorization: Bearer $tok" -H "Accept: application/vnd.oci.image
 ```
 Put `python:<tag>@<digest>` in `compose/notion.yml`, push it to the NAS, run the tests in the new image (above), then `make notion up`.
 
-**Notion's export API changed.** The most reliable source is the web app itself: in the browser, open DevTools → Network, export one page (page menu → Export), then save the network log as a HAR file. Analyze it with a script that prints only endpoint paths, header names and the shape of the JSON, with values masked. The HAR holds your cookies and a signed download link, so keep it out of the repo and delete it afterward. Compare with `find_user_id`, `export_request` and `wait_for_export` in `scripts/notion_backup.py`. Maintained open-source exporters can help too: read their source, but don't run it with your cookies. Update the fixtures in `scripts/tests/fixtures/notion/` (shapes only, placeholder values: the repo is public) and the tests first.
+**Notion's export API changed.** The most reliable source is the web app itself: in the browser, open DevTools → Network, export one page (page menu → Export), then save the network log as a HAR file. Analyze it with a script that prints only endpoint paths, header names and the shape of the JSON, with values masked. The HAR holds your cookies and a signed download link, so keep it out of the repo and delete it afterward. Compare with `find_user_id`, `export_request`, `export_activities` and `wait_for_export` in `scripts/notion_backup.py`. A page export reports through a `task_output` record (`syncRecordValuesMain`); a workspace export reports through an `export-completed` activity in `getNotificationLogV2`. Maintained open-source exporters can help too: read their source, but don't run it with your cookies. Update the fixtures in `scripts/tests/fixtures/notion/` (shapes only, placeholder values: the repo is public) and the tests first.
 
 ### What the database backups don't cover
 - **Photo and video originals:** on the RAID array only. RAID survives up to two failed drives, but not deletion, theft, fire or the NAS itself failing. Off-site backup is out of scope for now. That matters more once Free Up Space removes items from iCloud.

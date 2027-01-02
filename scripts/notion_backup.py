@@ -3,9 +3,9 @@
 
 Spec: SPEC-2027-01-notion-backup.md. In short:
   - Asks Notion for a full workspace export (Markdown & CSV, the same zip as Settings -> Export) the
-    way the web app does: getSpaces (finds the user that holds the space), enqueueExportSpace (returns
-    an outputKey), then polls the task_output record via syncRecordValuesMain until it carries an
-    exportURL. Then it downloads it to <dest>/daily/notion-YYYY-MM-DD.zip, validates it (zip integrity,
+    way the web app does: getSpaces (finds the user that holds the space), enqueueExportSpace, then
+    polls getNotificationLogV2 until an export-completed activity for the space appears, whose
+    edits[0].link is the download URL. Then it downloads it to <dest>/daily/notion-YYYY-MM-DD.zip, validates it (zip integrity,
     nested Part-N.zip files, at least one page), snapshots the first good export of each month to
     <dest>/monthly/notion-YYYY-MM.zip, then prunes old copies. Nothing is pruned after a failure.
   - Pings Healthchecks.io: /start, then success (size, pages) or /fail with a fixed-text reason.
@@ -22,7 +22,7 @@ redirect to another host. Logs and ping bodies carry fixed reason strings and nu
 logger redacts the cookie values as a second layer.
 
 Notion's export endpoints are undocumented and can change without notice; the /fail ping is the alarm.
-The flow was last checked against the web app on 2027-01-01 (a masked capture of a page export). Notion
+The flow was last checked live on 2027-01-01 (a 533 MB workspace export took about 15 minutes). Notion
 allows 3 workspace exports per user per hour; a rate-limited attempt fails at once instead of retrying.
 """
 
@@ -58,9 +58,7 @@ REDIRECT_CODES = {301, 302, 303, 307, 308}
 CHUNK = 1024 * 1024
 
 UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
-SAFE_WORD_RE = re.compile(r"[A-Za-z_]{1,40}")
-FAILED_TYPES = {"failure", "failed", "error"}
-FAILED_LIFECYCLES = {"failed", "failure", "error", "canceled", "cancelled", "aborted", "expired"}
+EXPORT_SKEW_MS = 30_000  # clock allowance when matching the export's activity to our request
 
 DAILY_RE = re.compile(r"notion-\d{4}-\d{2}-\d{2}\.zip")
 MONTHLY_RE = re.compile(r"notion-\d{4}-\d{2}\.zip")
@@ -85,13 +83,12 @@ REASONS = {
     "network": "network error reaching Notion after retries",
     "http_status": "unexpected HTTP {code} from Notion",
     "bad_response": "unexpected response from Notion (API change?)",
-    "task_failed": "Notion export task failed",
-    "never_started": "export never started in Notion within {minutes} min (API change?)",
+    "task_failed": "Notion reported that the export failed",
     "no_export_url": "export finished without a download link (API change?)",
     "insecure_url": "refused a non-https download URL",
     "redirects": "too many redirects downloading the export",
     "download_denied": "export download refused (HTTP {code}) by a host other than Notion's file host",
-    "timeout": "export still in progress after {minutes} min",
+    "timeout": "export not ready after {minutes} min (no export-completed notification)",
     "killed": "backup run exceeded its hard time limit",
     "truncated": "download truncated after retries",
     "corrupt": "export zip is corrupt",
@@ -149,7 +146,7 @@ class Config:
     keep_daily: int = 30
     keep_monthly: int = 12
     run_at: dtime = dtime(3, 30)
-    export_timeout_min: int = 30
+    export_timeout_min: int = 60
     run_hard_limit_min: int = 120
     min_size_bytes: int = 1024
     shrink_ratio: float = 0.5
@@ -286,7 +283,7 @@ def load_config(environ):
         keep_daily=positive_int("NOTION_KEEP_DAILY", 30),
         keep_monthly=positive_int("NOTION_KEEP_MONTHLY", 12),
         run_at=dtime(int(match[1]), int(match[2])),
-        export_timeout_min=positive_int("NOTION_EXPORT_TIMEOUT_MIN", 30),
+        export_timeout_min=positive_int("NOTION_EXPORT_TIMEOUT_MIN", 60),
         run_hard_limit_min=positive_int("NOTION_RUN_HARD_LIMIT_MIN", 120),
         min_size_bytes=positive_int("NOTION_MIN_SIZE_KB", 1) * 1024,
     )
@@ -591,73 +588,71 @@ def enqueue_export(http, cfg, headers):
     return key
 
 
-def task_output_request(cfg, key):
-    return {
-        "requests": [{"pointer": {"table": "task_output", "id": key, "spaceId": cfg.space_id}, "version": -1}],
-        "spacePointer": {"table": "space", "id": cfg.space_id},
-    }
+def notification_log_request(cfg):
+    return {"spaceId": cfg.space_id, "size": 20, "type": "unread_and_read", "variant": "no_grouping"}
 
 
-def _task_output_state(data, key):
-    """(lifecycle, progress) from the export's task_output record. progress is the first dict with a
-    "type" down the record's nested "value"s (seen: record.value.value.value); either may be None."""
+def _activity_value(record):
+    """The activity dict (the first with a string "type") down a record's nested "value"s, or None."""
+    node = record
+    for _ in range(6):
+        if not isinstance(node, dict):
+            return None
+        if isinstance(node.get("type"), str):
+            return node
+        node = node.get("value")
+    return None
+
+
+def export_activities(data, cfg, since_ms):
+    """This space's workspace-export activities that started after our request, newest first."""
     record_map = data.get("recordMap") if isinstance(data, dict) else None
     if not isinstance(record_map, dict):
         raise fail("bad_response")
-    outputs = record_map.get("task_output", {})
-    if not isinstance(outputs, dict):
+    activities = record_map.get("activity", {})
+    if not isinstance(activities, dict):
         raise fail("bad_response")
-    node = outputs.get(key)
-    if node is None:
-        return None, None
-    if not isinstance(node, dict):
-        raise fail("bad_response")
-    lifecycle = None
-    for _ in range(6):
-        if lifecycle is None and isinstance(node.get("lifecycle"), str):
-            lifecycle = node["lifecycle"]
-        if isinstance(node.get("type"), str):
-            return lifecycle, node
-        node = node.get("value")
-        if not isinstance(node, dict):
-            break
-    return lifecycle, None
+    found = []
+    for record in activities.values():
+        act = _activity_value(record)  # unreadable ones come back as {"role": "none"}: skipped
+        if act is None or not act["type"].startswith("export-"):
+            continue
+        if act.get("space_id") != cfg.space_id or act.get("parent_table", "space") != "space":
+            continue  # another workspace, or a single-page export
+        try:
+            start = int(act.get("start_time"))
+        except (TypeError, ValueError):
+            continue
+        if start >= since_ms - EXPORT_SKEW_MS:
+            found.append((start, act))
+    return [act for _, act in sorted(found, key=lambda item: item[0], reverse=True)]
 
 
-def _safe_word(value):
-    return value if isinstance(value, str) and SAFE_WORD_RE.fullmatch(value) else "?"
+def _export_link(act):
+    for edit in act.get("edits") or []:
+        if isinstance(edit, dict) and isinstance(edit.get("link"), str) and edit["link"]:
+            return edit["link"]
+    return None
 
 
-def _safe_count(value):
-    return str(value) if isinstance(value, int) and not isinstance(value, bool) else "?"
-
-
-def wait_for_export(http, cfg, clock, key, headers, log):
-    deadline = clock.monotonic() + cfg.export_timeout_min * 60
+def wait_for_export(http, cfg, clock, since_ms, headers, log):
+    start = clock.monotonic()
+    deadline = start + cfg.export_timeout_min * 60
     delay = cfg.poll_interval_s
-    started, last_status = False, None
     while True:
         clock.sleep(delay)
-        data = http.api_post("/api/v3/syncRecordValuesMain", task_output_request(cfg, key), headers)
-        lifecycle, progress = _task_output_state(data, key)
-        kind = progress.get("type") if progress else None
-        if lifecycle is not None or progress is not None:
-            count = progress.get("exportedCount", progress.get("pagesExported")) if progress else None
-            status = f"lifecycle={_safe_word(lifecycle)} type={_safe_word(kind)} exported={_safe_count(count)}"
-            if status != last_status:
-                log(f"export status: {status}")  # sanitized words and numbers only, never the link
-                last_status = status
-        if progress is not None:
-            started = True
-            if kind == "complete":
-                url = progress.get("exportURL")
-                if not isinstance(url, str) or not url:
+        data = http.api_post("/api/v3/getNotificationLogV2", notification_log_request(cfg), headers)
+        for act in export_activities(data, cfg, since_ms):
+            if act["type"] == "export-completed":
+                link = _export_link(act)
+                if link is None:
                     raise fail("no_export_url")
-                return url
-        if kind in FAILED_TYPES or (isinstance(lifecycle, str) and lifecycle.lower() in FAILED_LIFECYCLES):
-            raise fail("task_failed")
+                log(f"export ready after {(clock.monotonic() - start) / 60:.1f} min")  # never the link itself
+                return link
+            if "fail" in act["type"] or "error" in act["type"]:
+                raise fail("task_failed")
         if clock.monotonic() >= deadline:
-            raise fail("timeout" if started else "never_started", minutes=cfg.export_timeout_min)
+            raise fail("timeout", minutes=cfg.export_timeout_min)
         delay = min(delay * 1.5, cfg.poll_max_interval_s)
 
 
@@ -761,9 +756,10 @@ def run_backup(cfg, clock, log):
     http = Http(cfg, clock)
     try:
         headers = notion_headers(cfg, find_user_id(http, cfg))
-        key = enqueue_export(http, cfg, headers)
-        log("export queued; waiting for Notion")
-        url = wait_for_export(http, cfg, clock, key, headers, log)
+        since_ms = int(clock.now("UTC").timestamp() * 1000)
+        enqueue_export(http, cfg, headers)  # its outputKey isn't used: workspace exports report by notification
+        log("export queued; waiting for Notion's export-completed notification")
+        url = wait_for_export(http, cfg, clock, since_ms, headers, log)
         log("export ready; downloading")
         http.download(url, partial)
         size, pages = validate_export(partial, cfg.min_size_bytes)
