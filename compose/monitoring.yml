@@ -58,11 +58,11 @@ services:
     cap_add:
       - SYS_RAWIO
       - SYS_ADMIN   # NVMe SMART reads need it (upstream docs)
-    devices:
+    devices:   # ":r" = the container may open the disks read-only (cgroup device rule)
       - /dev/sda:/dev/sda:r        # 4x 8 TB, RAID6 (/volume1)
-      - /dev/sdb:/dev/sdb
-      - /dev/sdc:/dev/sdc
-      - /dev/sdd:/dev/sdd
+      - /dev/sdb:/dev/sdb:r
+      - /dev/sdc:/dev/sdc:r
+      - /dev/sdd:/dev/sdd:r
       - /dev/nvme0:/dev/nvme0:r      # NVMe: controller devices, not nvmeXn1 (upstream docs). 1 TB, /volume2 mirror
       - /dev/nvme1:/dev/nvme1:r      # 1 TB, /volume2 mirror
       - /dev/nvme2:/dev/nvme2:r      # 128 GB UGOS system drive
