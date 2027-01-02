@@ -4,6 +4,7 @@
 #                degraded RAID array (it reads /proc/mdstat, which shows the host's arrays).
 #                See scripts/heartbeat.sh. HC_PING_URL_* come from .env (empty = dry run, logs only).
 # - uptime-kuma: inside-out checks (containers + the public URL via Cloudflare) -> Pushover.
+#                Reads container state through socket-proxy (Docker host "nas" = tcp://socket-proxy:2375).
 #                ⚠️ First start shows a setup page where anyone on the LAN can create the admin
 #                account. Claim it immediately at http://<nas>:3001 after the first `make monitoring up`.
 name: photostack
@@ -35,7 +36,26 @@ services:
       - "3001:3001"
     volumes:
       - "${UPTIME_KUMA_DATA_LOCATION:-./uptime-kuma}:/app/data"
-      # read-only socket so Kuma can check container health ("Docker Container" monitors)
+    # No Docker socket here: a ":ro" socket mount still allows the whole Docker API (root on the NAS).
+    # Kuma's "Docker Container" monitors go through socket-proxy instead, which only allows reads.
+    depends_on:
+      - socket-proxy
+
+  # Filters the Docker API down to read-only container/info requests, for Uptime Kuma.
+  # No published port: reachable only on photo_net. Watchtower keeps its own full socket (it must).
+  socket-proxy:
+    container_name: socket_proxy
+    image: lscr.io/linuxserver/socket-proxy:latest
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /run
+    environment:
+      CONTAINERS: "1"   # GET /containers/... (Kuma's container checks)
+      INFO: "1"         # GET /info (Kuma's "Test" button on the Docker host)
+      POST: "0"         # no writes of any kind
+      LOG_LEVEL: "info"
+    volumes:
       - "/var/run/docker.sock:/var/run/docker.sock:ro"
 
 networks:

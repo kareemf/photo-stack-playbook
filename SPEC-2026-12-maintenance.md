@@ -272,7 +272,13 @@ Queued changes:
   - [x] After the user restarted the app, on cellular, all through Cloudflare (`Cf-Ray` present) with the Immich cookie: sync and thumbnails 200; `/original` of a 177 MB NAS-only video 200 (full size; share sheet and Messages preview worked); NAS-only video playback via AppleCoreMedia 206 range requests; full-size screenshot and sharing it worked.
   - [x] Fix: none needed in Access. README Known limits now says: after switching networks, force-quit and reopen the app. The family checklist says the same.
   - [x] Temporary log removed (live Caddyfile restored from `.bak-20270101-prediag`, equal to the repo copy; test folder deleted).
-- **Optional:** Docker socket proxy in front of Uptime Kuma (only matters if Kuma is ever exposed beyond the LAN and tailnet).
+- [ ] **Docker socket proxy for Uptime Kuma** (user approved 2027-01-01). Kuma's socket mount is `:ro`, but that only protects the socket file, not the API: Kuma (a web app with a LAN login) could create a privileged container, i.e. root on the NAS.
+  - [ ] Add `socket-proxy` (`lscr.io/linuxserver/socket-proxy`) to `compose/monitoring.yml`: socket read-only, `CONTAINERS=1`, `INFO=1` (Kuma's "Test" button), `POST=0`; no published port, `photo_net` only, `read_only` with a tmpfs `/run`.
+  - [ ] Test through the proxy: `GET /containers/json` 200, `POST /containers/create` 403.
+  - [ ] Point Kuma's Docker host "nas" (all 7 container monitors use it) at `tcp://socket-proxy:2375` (DB edit with Kuma stopped, backup first).
+  - [ ] Remove the socket mount from Kuma; recreate it; all 7 container monitors stay green.
+  - [ ] README/ops log. Residual: Kuma can still read container details through the proxy, including env vars (tokens, DB password). Watchtower keeps the full socket by design (no web UI).
+  - Rollback: restore the socket mount and `kuma.db.bak-20270101`.
 
 ## Out of scope
 
