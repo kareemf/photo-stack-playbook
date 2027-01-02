@@ -57,6 +57,11 @@ LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 REDIRECT_CODES = {301, 302, 303, 307, 308}
 CHUNK = 1024 * 1024
 
+UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+SAFE_WORD_RE = re.compile(r"[A-Za-z_]{1,40}")
+FAILED_TYPES = {"failure", "failed", "error"}
+FAILED_LIFECYCLES = {"failed", "failure", "error", "canceled", "cancelled", "aborted", "expired"}
+
 DAILY_RE = re.compile(r"notion-\d{4}-\d{2}-\d{2}\.zip")
 MONTHLY_RE = re.compile(r"notion-\d{4}-\d{2}\.zip")
 
@@ -73,17 +78,20 @@ REASONS = {
     "file_auth": "file download denied: refresh NOTION_FILE_TOKEN in notion.env",
     "blocked": "blocked by Notion (HTTP {code})",
     "rate_limited": "rate limited by Notion (HTTP 429) after retries",
-    "export_rate_limited": "Notion's export limit reached (3 an hour): it resets in {minutes} min",
+    "export_rate_limited": "Notion's export limit reached ({limit} per {window} min): it resets in {minutes} min",
+    "export_denied": "Notion refused the export (HTTP {code}): check this account can export the workspace",
     "space_not_found": "NOTION_SPACE_ID not found for this login: check it in .env",
     "server_error": "Notion server error (HTTP 5xx) after retries",
     "network": "network error reaching Notion after retries",
     "http_status": "unexpected HTTP {code} from Notion",
     "bad_response": "unexpected response from Notion (API change?)",
     "task_failed": "Notion export task failed",
+    "never_started": "export never started in Notion within {minutes} min (API change?)",
     "no_export_url": "export finished without a download link (API change?)",
     "insecure_url": "refused a non-https download URL",
     "redirects": "too many redirects downloading the export",
-    "timeout": "export did not finish within {minutes} min",
+    "download_denied": "export download refused (HTTP {code}) by a host other than Notion's file host",
+    "timeout": "export still in progress after {minutes} min",
     "killed": "backup run exceeded its hard time limit",
     "truncated": "download truncated after retries",
     "corrupt": "export zip is corrupt",
@@ -213,6 +221,14 @@ def parse_env_file(text):
     return values
 
 
+def normalize_uuid(value):
+    """Notion IDs in canonical form (lowercase, dashed), or None if value isn't one."""
+    digits = value.replace("-", "").lower()
+    if not re.fullmatch(r"[0-9a-f]{32}", digits):
+        return None
+    return f"{digits[:8]}-{digits[8:12]}-{digits[12:16]}-{digits[16:20]}-{digits[20:]}"
+
+
 def _normalize_origin(value, name):
     parts = urllib.parse.urlsplit(value.strip())
     host = parts.hostname
@@ -235,9 +251,12 @@ def load_config(environ):
             raise ConfigError(f"{name} must be a whole number of at least 1")
         return int(raw)
 
-    space_id = get("NOTION_SPACE_ID")
-    if not space_id:
+    raw_space_id = get("NOTION_SPACE_ID")
+    if not raw_space_id:
         raise ConfigError("NOTION_SPACE_ID is not set")
+    space_id = normalize_uuid(raw_space_id)
+    if space_id is None:
+        raise ConfigError("NOTION_SPACE_ID must be a Notion ID: 32 hex digits, with or without dashes")
     tz = get("TZ")
     if not tz:
         raise ConfigError("TZ is not set")
@@ -329,19 +348,30 @@ def _is_notion_json_error(body):
     return isinstance(data, dict) and ("name" in data or "errorId" in data)
 
 
-def _export_rate_limit_minutes(body):
-    """Minutes until Notion's export window resets, if body is its export rate-limit error; else None."""
+def _client_data(body):
+    """The clientData dict of a Notion JSON error body, or None."""
     try:
         data = json.loads(body)
     except (ValueError, UnicodeDecodeError):
         return None
     client = data.get("clientData") if isinstance(data, dict) else None
-    if not isinstance(client, dict) or client.get("type") != "export_space_rate_limited":
+    return client if isinstance(client, dict) else None
+
+
+def _positive(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value > 0
+
+
+def _export_rate_limit(client):
+    """{limit, window, minutes} if clientData is Notion's workspace-export rate limit, else None."""
+    if not client or client.get("type") != "export_space_rate_limited":
         return None
-    seconds = client.get("retryAfterSeconds")
-    if isinstance(seconds, (int, float)) and not isinstance(seconds, bool) and seconds > 0:
-        return max(1, math.ceil(seconds / 60))
-    return 60
+    seconds, limit, window = client.get("retryAfterSeconds"), client.get("windowLimit"), client.get("windowSeconds")
+    return {
+        "minutes": max(1, math.ceil(seconds / 60)) if _positive(seconds) else 60,
+        "limit": int(limit) if _positive(limit) else 3,
+        "window": max(1, round(window / 60)) if _positive(window) else 60,
+    }
 
 
 def _read_error_body(err):
@@ -393,7 +423,10 @@ class Http:
             req.add_header("Cookie", cookie)
         return self.opener.open(req, timeout=self.cfg.http_timeout_s)
 
-    def api_post(self, path, payload, headers=None):
+    def api_post(self, path, payload, headers=None, resend=True, login_check=False):
+        """POST JSON to the API origin. resend=False: never repeat a request Notion may already have
+        processed (only a 429 proves it wasn't). login_check: a JSON 401 means the cookie is bad;
+        otherwise the same cookie already passed getSpaces, so a 401 is a permission problem."""
         url = self.cfg.api_origin + path
         data = json.dumps(payload).encode()
         kind = "network"
@@ -406,19 +439,27 @@ class Http:
                 body = _read_error_body(err)
                 code = err.code
                 if code == 401 and _is_notion_json_error(body):
-                    raise fail("auth") from None
+                    raise (fail("auth") if login_check else fail("export_denied", code=code)) from None
                 if code in (401, 403):
                     raise fail("blocked", code=code) from None
-                minutes = _export_rate_limit_minutes(body) if code == 429 else None
-                if minutes is not None:
-                    raise fail("export_rate_limited", minutes=minutes) from None  # an hour-long window: don't retry
                 if code == 429:
-                    kind, retry_after = "rate_limited", err.headers.get("Retry-After") if err.headers else None
+                    client = _client_data(body)
+                    limit = _export_rate_limit(client)
+                    if limit is not None:
+                        raise fail("export_rate_limited", **limit) from None  # an hour-long window: don't retry
+                    kind = "rate_limited"
+                    retry_after = err.headers.get("Retry-After") if err.headers else None
+                    if retry_after is None and client and _positive(client.get("retryAfterSeconds")):
+                        retry_after = math.ceil(client["retryAfterSeconds"])
                 elif 500 <= code <= 599:
+                    if not resend:
+                        raise fail("server_error") from None
                     kind = "server_error"
                 else:
                     raise fail("http_status", code=code) from None
             except (urllib.error.URLError, OSError, http.client.HTTPException):
+                if not resend:
+                    raise fail("network") from None
                 kind = "network"
             else:
                 try:
@@ -458,19 +499,23 @@ class Http:
                     current = urllib.parse.urljoin(current, location)
                     continue
                 if code in (401, 403):
-                    raise fail("file_auth") from None
+                    raise (fail("file_auth") if self._is_file_host(current) else fail("download_denied", code=code)) from None
                 if code == 429:
                     raise _Retryable("rate_limited", headers.get("Retry-After") if headers else None) from None
                 if 500 <= code <= 599:
                     raise _Retryable("server_error") from None
                 raise fail("http_status", code=code) from None
             with resp:
-                return self._save(resp, partial)
+                return self._save(resp, partial, self._is_file_host(current))
         raise fail("redirects")
 
-    def _save(self, resp, partial):
+    def _is_file_host(self, url):
+        return _origin_of(url) in self.cfg.file_origins
+
+    def _save(self, resp, partial, from_file_host):
         if (resp.headers.get("Content-Type") or "").lower().startswith("text/html"):
-            raise fail("file_auth")  # Notion serves a login page when file_token is stale
+            # Notion's file host serves a login page when file_token is stale; elsewhere it's an error page
+            raise fail("file_auth") if from_file_host else fail("download_denied", code=resp.status)
         expected = _content_length(resp)
         try:
             out = open_partial(partial)
@@ -504,14 +549,14 @@ class Http:
 
 def find_user_id(http, cfg):
     """getSpaces maps each user signed in with this token_v2 to their spaces; returns the one holding ours."""
-    data = http.api_post("/api/v3/getSpaces", {})
+    data = http.api_post("/api/v3/getSpaces", {}, login_check=True)
     if not isinstance(data, dict):
         raise fail("bad_response")
     understood = False
     for user_id, entry in data.items():
         spaces = entry.get("space") if isinstance(entry, dict) else None
-        if not isinstance(spaces, dict):
-            continue  # not a user entry; skip it
+        if not isinstance(spaces, dict) or not UUID_RE.fullmatch(user_id):
+            continue  # not a user entry (the user ID goes into a header, so it must be a plain UUID)
         understood = True
         if cfg.space_id in spaces:
             return user_id
@@ -539,7 +584,7 @@ def export_request(cfg):
 
 
 def enqueue_export(http, cfg, headers):
-    data = http.api_post("/api/v3/enqueueExportSpace", export_request(cfg), headers)
+    data = http.api_post("/api/v3/enqueueExportSpace", export_request(cfg), headers, resend=False)
     key = data.get("outputKey") if isinstance(data, dict) else None
     if not isinstance(key, str) or not key:
         raise fail("bad_response")
@@ -553,36 +598,66 @@ def task_output_request(cfg, key):
     }
 
 
-def _task_output_value(data, key):
-    """The progress dict inside the export's task_output record, or None while it isn't there yet."""
+def _task_output_state(data, key):
+    """(lifecycle, progress) from the export's task_output record. progress is the first dict with a
+    "type" down the record's nested "value"s (seen: record.value.value.value); either may be None."""
     record_map = data.get("recordMap") if isinstance(data, dict) else None
     if not isinstance(record_map, dict):
         raise fail("bad_response")
-    record = (record_map.get("task_output") or {}).get(key)
-    value = record.get("value") if isinstance(record, dict) else None
-    value = value.get("value") if isinstance(value, dict) else None
-    inner = value.get("value") if isinstance(value, dict) else None
-    return inner if isinstance(inner, dict) else None
+    outputs = record_map.get("task_output", {})
+    if not isinstance(outputs, dict):
+        raise fail("bad_response")
+    node = outputs.get(key)
+    if node is None:
+        return None, None
+    if not isinstance(node, dict):
+        raise fail("bad_response")
+    lifecycle = None
+    for _ in range(6):
+        if lifecycle is None and isinstance(node.get("lifecycle"), str):
+            lifecycle = node["lifecycle"]
+        if isinstance(node.get("type"), str):
+            return lifecycle, node
+        node = node.get("value")
+        if not isinstance(node, dict):
+            break
+    return lifecycle, None
 
 
-def wait_for_export(http, cfg, clock, key, headers):
+def _safe_word(value):
+    return value if isinstance(value, str) and SAFE_WORD_RE.fullmatch(value) else "?"
+
+
+def _safe_count(value):
+    return str(value) if isinstance(value, int) and not isinstance(value, bool) else "?"
+
+
+def wait_for_export(http, cfg, clock, key, headers, log):
     deadline = clock.monotonic() + cfg.export_timeout_min * 60
     delay = cfg.poll_interval_s
+    started, last_status = False, None
     while True:
         clock.sleep(delay)
         data = http.api_post("/api/v3/syncRecordValuesMain", task_output_request(cfg, key), headers)
-        progress = _task_output_value(data, key)
+        lifecycle, progress = _task_output_state(data, key)
+        kind = progress.get("type") if progress else None
+        if lifecycle is not None or progress is not None:
+            count = progress.get("exportedCount", progress.get("pagesExported")) if progress else None
+            status = f"lifecycle={_safe_word(lifecycle)} type={_safe_word(kind)} exported={_safe_count(count)}"
+            if status != last_status:
+                log(f"export status: {status}")  # sanitized words and numbers only, never the link
+                last_status = status
         if progress is not None:
-            kind = progress.get("type")
+            started = True
             if kind == "complete":
                 url = progress.get("exportURL")
                 if not isinstance(url, str) or not url:
                     raise fail("no_export_url")
                 return url
-            if kind in ("failure", "failed", "error"):
-                raise fail("task_failed")
+        if kind in FAILED_TYPES or (isinstance(lifecycle, str) and lifecycle.lower() in FAILED_LIFECYCLES):
+            raise fail("task_failed")
         if clock.monotonic() >= deadline:
-            raise fail("timeout", minutes=cfg.export_timeout_min)
+            raise fail("timeout" if started else "never_started", minutes=cfg.export_timeout_min)
         delay = min(delay * 1.5, cfg.poll_max_interval_s)
 
 
@@ -688,7 +763,7 @@ def run_backup(cfg, clock, log):
         headers = notion_headers(cfg, find_user_id(http, cfg))
         key = enqueue_export(http, cfg, headers)
         log("export queued; waiting for Notion")
-        url = wait_for_export(http, cfg, clock, key, headers)
+        url = wait_for_export(http, cfg, clock, key, headers, log)
         log("export ready; downloading")
         http.download(url, partial)
         size, pages = validate_export(partial, cfg.min_size_bytes)
@@ -880,6 +955,16 @@ def run_child(cmd, limit_s, log):
         _child = None
 
 
+def make_spawn(cfg, clock, log, cmd):
+    """The loop's run starter: one `once` subprocess under the hard time limit; a killed run pings /fail."""
+    def spawn():
+        code = run_child(cmd, cfg.run_hard_limit_min * 60, log)
+        if code == EXIT_KILLED:
+            ping(cfg.hc_url, clock, log, "fail", REASONS["killed"])
+        return code
+    return spawn
+
+
 def _forward_sigterm(signum, _frame):
     # PID 1 in the container: docker stop signals only us, so pass it on to a running backup.
     child = _child
@@ -923,14 +1008,7 @@ def main(argv=None, environ=None, clock=None):
         return once(cfg, clock, log)
 
     signal.signal(signal.SIGTERM, _forward_sigterm)
-    cmd = [sys.executable, os.path.abspath(__file__), "once"]
-
-    def spawn():
-        code = run_child(cmd, cfg.run_hard_limit_min * 60, log)
-        if code == EXIT_KILLED:
-            ping(cfg.hc_url, clock, log, "fail", REASONS["killed"])
-        return code
-
+    spawn = make_spawn(cfg, clock, log, [sys.executable, os.path.abspath(__file__), "once"])
     return loop(cfg, clock, spawn, log)
 
 

@@ -57,11 +57,14 @@ The old `enqueueTask`/`exportSpace` + `getTasks` flow that the open-source tools
 API origin `https://app.notion.com` (where the web app and its cookies now live; `www.notion.so` also accepted `token_v2` for `getSpaces`), cookie `token_v2`:
 1. `POST /api/v3/getSpaces` with `{}`: maps each user signed in with this `token_v2` to their spaces. The user whose spaces hold `NOTION_SPACE_ID` is the active user; none means "space not found" (stops for the day)
 2. `POST /api/v3/enqueueExportSpace` with `{"spaceId", "exportOptions": {"exportType": "markdown", "timeZone": <TZ>, "locale": "en", "collectionViewExportType": "currentView", "includeContents": "everything"}, "shouldExportComments": false}`. Response: `{"outputKey", "spaceId"}`
-3. Poll `POST /api/v3/syncRecordValuesMain` with `{"requests": [{"pointer": {"table": "task_output", "id": <outputKey>, "spaceId"}, "version": -1}], "spacePointer": {"table": "space", "id"}}` and backoff (5 s rising to 30 s). The record's `value.value.value` goes from absent (queued) to `{"type": "progress", "exportedCount"}` to `{"type": "complete", "exportURL", "pagesExported"}`. A missing record or an unknown type means keep waiting, until `NOTION_EXPORT_TIMEOUT_MIN` (default 30); `failure`/`failed`/`error` fails the run
+3. Poll `POST /api/v3/syncRecordValuesMain` with `{"requests": [{"pointer": {"table": "task_output", "id": <outputKey>, "spaceId"}, "version": -1}], "spacePointer": {"table": "space", "id"}}` and backoff (5 s rising to 30 s). The record's `value.value.value` goes from absent (queued) to `{"type": "progress", "exportedCount"}` to `{"type": "complete", "exportURL", "pagesExported"}`. A missing record or an unknown type means keep waiting, until `NOTION_EXPORT_TIMEOUT_MIN` (default 30): "export never started (API change?)" if no progress was ever seen, else "export still in progress after N min". A `failure`/`failed`/`error` type, or a failed/canceled/aborted/expired `lifecycle`, fails the run. Each status change is logged as sanitized words and numbers only (`export status: lifecycle=… type=… exported=…`)
 4. Download `exportURL` (file host `https://file.notion.com`, also `file.notion.so` allowed; cookie `file_token`), streamed in 1 MiB chunks to `daily/notion-YYYY-MM-DD.zip.partial`, checking bytes received against `Content-Length` when present (when absent, zip validation is the check)
 - Steps 2 and 3 carry the web app's headers `x-notion-space-id`, `x-notion-active-user-header` (the user from step 1) and `notion-audit-log-platform: web`. Notion headers never go to the file host
 - **Rate limit:** Notion allows 3 workspace exports per user per hour (`429` with `clientData.type: export_space_rate_limited` and `retryAfterSeconds`). That fails the attempt at once with "Notion's export limit reached (3 an hour): it resets in N min", with no per-request retries; the scheduler's next attempt is at least 60 minutes later. Manual runs count against the same limit
-- Explicit `User-Agent`. Every request has a 60 s socket timeout. Per-request retries (3, with backoff) for network errors, 5xx and other 429s (honoring `Retry-After`, capped); never retry 401/403
+- Explicit `User-Agent`. Every request has a 60 s socket timeout. Per-request retries (3, with backoff) for network errors, 5xx and other 429s (honoring `Retry-After` or `clientData.retryAfterSeconds`, capped); never retry 401/403
+- **`enqueueExportSpace` is never re-sent** once Notion may have processed it: a 5xx or a dropped reply fails the attempt (the scheduler's 60-minute spacing retries), because each accepted send starts another export and uses one of the 3 hourly slots. Only a 429 (certainly not processed) is retried
+- A JSON 401 means a bad `token_v2` only on `getSpaces`; on the export calls (the same cookie just passed `getSpaces`) it's "Notion refused the export (HTTP 401)", with normal retries
+- `getSpaces` keys must be plain UUIDs to be used as the user ID (it goes into a header); `NOTION_SPACE_ID` is normalized (lowercase, dashed) and must be 32 hex digits
 
 ### Validation and rotation
 
@@ -76,12 +79,12 @@ API origin `https://app.notion.com` (where the web app and its cookies now live;
 
 - Stops retries for the rest of the local day (a human must refresh a cookie; the next day tries again, and a same-day retry is a manual `once`):
   - API 401 with Notion's JSON error: "auth failed: refresh NOTION_TOKEN_V2 in notion.env"
-  - Download 401/403 or an HTML body: "file download denied: refresh NOTION_FILE_TOKEN in notion.env"
+  - Download 401/403 or an HTML body from Notion's file host: "file download denied: refresh NOTION_FILE_TOKEN in notion.env" (from any other host, such as a presigned redirect target, it's "export download refused (HTTP N) by a host other than Notion's file host", with normal retries)
   - `getSpaces` doesn't list `NOTION_SPACE_ID`: "NOTION_SPACE_ID not found for this login: check it in .env"
 - Keep the normal 3 attempts a day:
   - Other API 401/403 (for example, a Cloudflare block): "blocked by Notion (HTTP 403)"
   - Notion's export rate limit (no per-request retries); other 429s, 5xx or network errors after retries; unexpected HTTP status
-  - Export `failure`; `complete` with no `exportURL`; non-https `exportURL`; too many redirects; export timeout; run exceeded its hard limit
+  - Notion refused the export; export never started; export `failure`; `complete` with no `exportURL`; non-https `exportURL`; too many redirects; export timeout; run exceeded its hard limit
   - Truncated download; invalid zip; no pages found; too small; disk full; could not write; export shrank
   - Unexpected exception: "unexpected error (see container logs)", with the traceback only in the container log, with secrets redacted
 - Before a run can start: "secrets file missing or unreadable"; "config error (see container logs)". These are pinged too (the ping URL comes from the environment, not the secrets file)
@@ -92,7 +95,7 @@ API origin `https://app.notion.com` (where the web app and its cookies now live;
 - Every 60 s the loop checks the wall clock. It starts a run when all hold:
   - local time is at or after 03:30
   - `daily/notion-<today>.zip` doesn't exist
-  - fewer than 3 attempts today, the last one at least 60 minutes ago, and today's last failure wasn't a cookie failure
+  - fewer than 3 attempts today, the last one at least 60 minutes ago, and today's last failure wasn't a cookie failure or a missing space
 - This covers catch-up after the NAS was off, DST changes (no long sleeps, no double runs) and restarts (no re-run once today's file exists)
 - State: `once` records the attempt at the start of a run (after taking the lock) and the result at the end, written atomically (temp file, then rename). A missing or corrupt `state.json` counts as empty. Startup never clears state, so a crash-restart loop can't bypass the attempt cap
 - Each run is a subprocess (`python /scripts/notion_backup.py once`), so script updates apply on the next run without a restart. The loop kills a run that exceeds a hard limit (`NOTION_RUN_HARD_LIMIT_MIN`, default 120)
@@ -171,7 +174,12 @@ Work happens on the `notion-backup` branch (worktree off `main`).
   - [x] Old flow confirmed dead; new flow taken from a masked Safari capture of a page export; code, fixtures and tests switched to it (102 tests pass)
   - [ ] One live run of the new flow end to end (waiting on Notion's hourly export limit, used up by the spike); check `pagesExported` looks like the whole workspace, including private pages
 - [ ] 6. NAS: create the Healthchecks.io check, `mkdir` the destination, copy `notion.env` (mode 600) and delete the Mac copy, run the tests in the pinned image, check root with only `DAC_OVERRIDE` can read the secrets and write the destination, `make notion up`, manual run, permissions check, restore test via `docker cp`
-- [ ] 7. Deliberate failure test (wrong cookie leads to a `/fail` alert), then restore
+  - [x] Healthchecks.io check `notion-backup` created; `NOTION_SPACE_ID` and `HC_PING_URL_NOTION` added to the NAS `.env` (backed up first)
+  - [x] Destination created (`reem`, mode 700); `notion.env` copied, mode 600 (inherited ACLs had made it 777), plus a copy in `backups/config/`
+  - [x] Tests in the pinned image on the NAS: Python 3.13.18, 102 OK
+  - [x] With the real Compose settings: root with only `DAC_OVERRIDE` reads the secrets and writes the destination; root filesystem read-only
+  - [ ] Merge to `main`, push, `make notion up` (after the live run, so the NAS and Mac don't compete for the 3 hourly exports); manual run; zip permissions; restore test via `docker cp`; delete the Mac copy of `notion.env`
+- [x] 7. Deliberate failure test (wrong cookie leads to a `/fail` alert), then restore: done from a separate wrong secrets file (nothing to restore); `auth` reason, `/start` then `/fail` received. Phone alert: confirm
 - [ ] 8. Confirm the next scheduled run; ops log entries
 
 ## Decision log
@@ -185,3 +193,4 @@ Work happens on the `notion-backup` branch (worktree off `main`).
 - 2027-01-01 (implementation): the container stays off `photo_net` (it only talks to Notion and Healthchecks.io); `NOTION_SPACE_ID` is optional in Compose so a missing value can't break `make all up` (the script reports it as a config error and pings `/fail`); the destination mount also uses `create_host_path: false`
 - 2027-01-01 (review round 2): `cap_add: [DAC_OVERRIDE]`; restores via `docker cp`; hand-written fixtures (public repo); cookie failures stop retries for the day only, and startup never clears state; SIGTERM forwarding and a hard run limit; `create_host_path: false` for the secrets mount; digest resolved on the Mac plus a Diun reminder; http only for loopback
 - 2027-01-01 (live spike): Notion's old export flow is dead; switched to the web app's flow (`getSpaces` → `enqueueExportSpace` → poll `task_output` via `syncRecordValuesMain` → download from `file.notion.com`), with the web app's routing headers; API origin `app.notion.com`, file origins `file.notion.com` and `file.notion.so`; Notion's 3-exports-an-hour limit fails an attempt at once (no retries); a space missing from the login stops attempts for the day
+- 2027-01-01 (code review, Fable high): enqueue never re-sent after it may have been processed (duplicate exports would use up the hourly limit); `file_auth` only for replies from Notion's file host; a JSON 401 after `getSpaces` is `export_denied`, not a cookie failure; "never started" vs "still in progress" timeouts and sanitized status logging; failed lifecycles; tolerant `task_output` nesting and `bad_response` for malformed replies; space ID normalized and UUID-checked, user ID UUID-checked; rate-limit reason from `windowLimit`/`windowSeconds`; Compose passes `NOTION_RUN_AT`, `NOTION_EXPORT_TIMEOUT_MIN`, `NOTION_RUN_HARD_LIMIT_MIN`, `NOTION_MIN_SIZE_KB`. Not changed: no extra spacing after a rate-limited attempt (the window is sliding: the oldest export in it started before the attempt, so a slot frees within 60 minutes of the attempt); resuming a timed-out export waits until real export durations are known

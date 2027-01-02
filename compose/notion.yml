@@ -29,6 +29,10 @@ services:
       NOTION_SPACE_ID: "${NOTION_SPACE_ID:-}"   # empty = the script reports a config error and pings /fail
       NOTION_KEEP_DAILY: "${NOTION_KEEP_DAILY:-30}"
       NOTION_KEEP_MONTHLY: "${NOTION_KEEP_MONTHLY:-12}"
+      NOTION_RUN_AT: "${NOTION_RUN_AT:-03:30}"
+      NOTION_EXPORT_TIMEOUT_MIN: "${NOTION_EXPORT_TIMEOUT_MIN:-30}"
+      NOTION_RUN_HARD_LIMIT_MIN: "${NOTION_RUN_HARD_LIMIT_MIN:-120}"
+      NOTION_MIN_SIZE_KB: "${NOTION_MIN_SIZE_KB:-1}"
       HC_PING_URL_NOTION: "${HC_PING_URL_NOTION:-}"
       NOTION_SECRETS_FILE: /run/secrets/notion.env
       NOTION_BACKUP_DIR: /backups

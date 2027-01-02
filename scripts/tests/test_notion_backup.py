@@ -41,6 +41,7 @@ POLL = "/api/v3/syncRecordValuesMain"
 # Sentinels: if either ever shows up in a log line or a ping body, a secret leaked.
 TOKEN = "SENTINEL-token-v2-7f3a9c"
 FILE_TOKEN = "SENTINEL-file-token-2b8e1d"
+SIGNED_QUERY = "X-Amz-Signature=SENTINEL-signature-4c2e"  # a signed export link must never be logged either
 
 
 def fixture(name):
@@ -396,12 +397,14 @@ class TestCookieRouting(BackupTestCase):
         self.assertEqual(self.run_backup().pages, 3)
         self.assertEqual(self.other.paths(), ["/signed.zip"])
         self.assertNotIn("cookie", self.other.requests[0]["headers"])
+        self.assertFalse([k for k in self.other.requests[0]["headers"] if k.startswith(("x-notion", "notion-"))])
 
     def test_export_url_off_the_allowlist_is_fetched_without_cookies(self):
         self.export_ok(page_zip(), url=self.other.origin + "/presigned.zip")
         self.other.route("GET", "/presigned.zip", Resp(200, page_zip(), {"Content-Type": "application/zip"}))
         self.run_backup()
         self.assertNotIn("cookie", self.other.requests[0]["headers"])
+        self.assertFalse([k for k in self.other.requests[0]["headers"] if k.startswith(("x-notion", "notion-"))])
 
     def test_non_https_export_url_is_refused(self):
         self.export_ok(page_zip(), url="http://file.notion.so/f/t/export.zip")
@@ -429,13 +432,20 @@ class TestCookieRouting(BackupTestCase):
 # --- failures -----------------------------------------------------------------------------------
 
 class TestFailures(BackupTestCase):
-    def test_enqueue_401_with_notion_json_is_a_token_v2_failure_without_retry(self):
-        self.api.route("POST", ENQUEUE, Resp(401, fixture("unauthorized_error.json")))
+    def test_get_spaces_401_with_notion_json_is_a_token_v2_failure_without_retry(self):
+        self.api.route("POST", SPACES, Resp(401, fixture("unauthorized_error.json")))
         fail = self.assert_fails("auth")
         self.assertIn("NOTION_TOKEN_V2", fail.reason)
+        self.assertEqual(len(self.api_calls(SPACES)), 1)
+
+    def test_enqueue_401_after_get_spaces_worked_is_not_a_cookie_failure(self):
+        # the same cookie just passed getSpaces: a 401 here is a permission problem, not an expired login
+        self.api.route("POST", ENQUEUE, Resp(401, fixture("unauthorized_error.json")))
+        fail = self.assert_fails("export_denied")
+        self.assertNotIn("refresh", fail.reason)
         self.assertEqual(len(self.api_calls(ENQUEUE)), 1)
 
-    def test_get_spaces_401_is_a_token_v2_failure_before_any_export(self):
+    def test_get_spaces_401_stops_before_any_export(self):
         self.api.route("POST", SPACES, Resp(401, fixture("unauthorized_error.json")))
         self.assert_fails("auth")
         self.assertEqual(self.api_calls(ENQUEUE), [])
@@ -451,6 +461,11 @@ class TestFailures(BackupTestCase):
         self.export_ok(page_zip())
         self.assertEqual(self.run_backup().pages, 3)
 
+    def test_get_spaces_keys_that_are_not_uuids_are_not_used_as_the_user(self):
+        self.api.route("POST", SPACES, Resp(200, {"x\r\nInjected: 1": {"space": {SPACE_ID: {}}}}))
+        self.assert_fails("bad_response")
+        self.assertEqual(self.api_calls(ENQUEUE), [])
+
     def test_malformed_get_spaces_is_a_bad_response(self):
         for body in ([], {USER_ID: "x"}, {USER_ID: {"space": []}}):
             with self.subTest(body=body):
@@ -460,7 +475,8 @@ class TestFailures(BackupTestCase):
     def test_export_rate_limit_fails_at_once_with_the_wait(self):
         self.api.route("POST", ENQUEUE, Resp(429, fixture("export_rate_limited_error.json")))
         fail = self.assert_fails("export_rate_limited")
-        self.assertIn("30 min", fail.reason)
+        self.assertIn("3 per 60 min", fail.reason)
+        self.assertIn("resets in 30 min", fail.reason)
         self.assertEqual(len(self.api_calls(ENQUEUE)), 1)  # no retries: the window is an hour long
         self.assertEqual(self.clock.sleeps, [])
 
@@ -468,7 +484,19 @@ class TestFailures(BackupTestCase):
         body = fixture("export_rate_limited_error.json")
         del body["clientData"]["retryAfterSeconds"]
         self.api.route("POST", ENQUEUE, Resp(429, body))
-        self.assertIn("60 min", self.assert_fails("export_rate_limited").reason)
+        self.assertIn("resets in 60 min", self.assert_fails("export_rate_limited").reason)
+
+    def test_export_rate_limit_with_an_infinite_wait_assumes_an_hour(self):
+        body = b'{"isNotionError": true, "clientData": {"type": "export_space_rate_limited", "retryAfterSeconds": Infinity}}'
+        self.api.route("POST", ENQUEUE, Resp(429, body, {"Content-Type": "application/json"}))
+        self.assertIn("resets in 60 min", self.assert_fails("export_rate_limited").reason)
+
+    def test_export_rate_limit_through_once(self):
+        self.api.route("POST", ENQUEUE, Resp(429, fixture("export_rate_limited_error.json")))
+        self.assertEqual(self.run_once(), 1)
+        expected = nb.fail("export_rate_limited", limit=3, window=60, minutes=30).reason
+        self.assertEqual(self.hc_bodies()["/ping/abc/fail"], expected)
+        self.assertEqual(nb.load_state(self.dest)["last_kind"], "export_rate_limited")
 
     def test_enqueue_401_without_json_is_reported_as_blocked(self):
         self.api.route("POST", ENQUEUE, Resp(401, b"<html>nope</html>", {"Content-Type": "text/html"}))
@@ -492,6 +520,19 @@ class TestFailures(BackupTestCase):
         self.files.route("GET", "/f/t/export.zip", Resp(401, b"denied", {"Content-Type": "text/plain"}))
         self.assert_fails("file_auth")
 
+    def test_403_from_a_redirect_target_is_not_a_file_token_failure(self):
+        self.export_ok(page_zip())
+        self.files.route("GET", "/f/t/export.zip", Resp(302, b"", {"Location": self.other.origin + "/signed.zip"}))
+        self.other.route("GET", "/signed.zip", Resp(403, b"expired", {"Content-Type": "text/plain"}))
+        fail = self.assert_fails("download_denied")
+        self.assertIn("403", fail.reason)
+        self.assertNotIn("FILE_TOKEN", fail.reason)
+
+    def test_html_from_a_host_off_the_allowlist_is_not_a_file_token_failure(self):
+        self.export_ok(page_zip(), url=self.other.origin + "/presigned.zip")
+        self.other.route("GET", "/presigned.zip", Resp(200, b"<html>error</html>", {"Content-Type": "text/html"}))
+        self.assert_fails("download_denied")
+
     def test_download_returning_html_is_a_file_token_failure(self):
         self.export_ok(page_zip())
         self.files.route("GET", "/f/t/export.zip", Resp(200, b"<html>log in</html>", {"Content-Type": "text/html; charset=utf-8"}))
@@ -511,13 +552,42 @@ class TestFailures(BackupTestCase):
         self.assert_fails("rate_limited")
         self.assertEqual(len(self.api_calls(ENQUEUE)), 1 + self.cfg.request_retries)
 
-    def test_5xx_is_retried_then_succeeds(self):
+    def test_5xx_on_a_read_only_call_is_retried_then_succeeds(self):
         self.export_ok(page_zip())
-        self.api.route("POST", ENQUEUE,
+        self.api.route("POST", SPACES,
                        Resp(502, b"bad gateway", {"Content-Type": "text/plain"}),
                        Resp(500, b"oops", {"Content-Type": "text/plain"}),
-                       Resp(200, fixture("enqueue_export_space_response.json")))
+                       Resp(200, fixture("get_spaces.json")))
         self.assertEqual(self.run_backup().pages, 3)
+        self.assertEqual(len(self.api_calls(SPACES)), 3)
+
+    def test_enqueue_5xx_is_not_resent(self):
+        # Notion may have started the export before the 5xx: re-sending would start another one
+        self.export_ok(page_zip())
+        self.api.route("POST", ENQUEUE, Resp(502, b"bad gateway", {"Content-Type": "text/plain"}),
+                       Resp(200, fixture("enqueue_export_space_response.json")))
+        self.assert_fails("server_error")
+        self.assertEqual(len(self.api_calls(ENQUEUE)), 1)
+
+    def test_enqueue_dropped_reply_is_not_resent(self):
+        self.export_ok(page_zip())
+        self.api.route("POST", ENQUEUE, Resp(200, b'{"outputKey', {"Content-Type": "application/json"}, declared_length=500),
+                       Resp(200, fixture("enqueue_export_space_response.json")))
+        self.assert_fails("network")
+        self.assertEqual(len(self.api_calls(ENQUEUE)), 1)
+
+    def test_other_json_429_waits_for_notions_retry_after(self):
+        self.export_ok(page_zip())
+        other = {"isNotionError": True, "name": "UserRateLimitResponse",
+                 "clientData": {"type": "some_other_limit", "retryAfterSeconds": 7}}
+        self.api.route("POST", ENQUEUE, Resp(429, other), Resp(200, fixture("enqueue_export_space_response.json")))
+        self.assertEqual(self.run_backup().pages, 3)
+        self.assertIn(7, self.clock.sleeps)
+        self.assertEqual(len(self.api_calls(ENQUEUE)), 2)
+
+    def test_unexpected_status_is_reported_with_its_code(self):
+        self.api.route("POST", ENQUEUE, Resp(400, {"isNotionError": True, "name": "ValidationError"}))
+        self.assertIn("400", self.assert_fails("http_status").reason)
 
     def test_5xx_that_never_clears_is_a_server_error(self):
         self.api.route("POST", ENQUEUE, Resp(503, b"down", {"Content-Type": "text/plain"}))
@@ -532,6 +602,11 @@ class TestFailures(BackupTestCase):
         self.api.route("POST", POLL, Resp(200, task_output({"type": "failure", "error": "Export failed"})))
         self.assert_fails("task_failed")
 
+    def test_write_failure(self):
+        self.export_ok(page_zip())
+        with mock.patch.object(nb, "open_partial", side_effect=PermissionError(errno.EACCES, "Permission denied")):
+            self.assert_fails("write_failed")
+
     def test_success_without_export_url(self):
         self.api.route("POST", ENQUEUE, Resp(200, fixture("enqueue_export_space_response.json")))
         self.api.route("POST", POLL, Resp(200, task_output({"type": "complete", "pagesExported": 3})))
@@ -545,8 +620,62 @@ class TestFailures(BackupTestCase):
         self.set_cfg(export_timeout_min=1)
         self.api.route("POST", ENQUEUE, Resp(200, fixture("enqueue_export_space_response.json")))
         self.api.route("POST", POLL, Resp(200, fixture("task_output_in_progress.json")))
-        self.assert_fails("timeout")
+        fail = self.assert_fails("timeout")
+        self.assertIn("still in progress after 1 min", fail.reason)
         self.assertGreaterEqual(sum(self.clock.sleeps), 60)
+
+    def test_export_that_never_appears_is_reported_as_an_api_change(self):
+        self.set_cfg(export_timeout_min=1)
+        self.api.route("POST", ENQUEUE, Resp(200, fixture("enqueue_export_space_response.json")))
+        for reply in ({"recordMap": {"task_output": {}}},
+                      {"recordMap": {"task_output": {OUTPUT_KEY: {"spaceId": SPACE_ID, "value": {"role": "none"}}}}},
+                      task_output(None)):
+            with self.subTest(reply=reply):
+                self.api.route("POST", POLL, Resp(200, reply))
+                fail = self.assert_fails("never_started")
+                self.assertIn("API change", fail.reason)
+
+    def test_failure_types_and_lifecycles_fail_the_run(self):
+        self.api.route("POST", ENQUEUE, Resp(200, fixture("enqueue_export_space_response.json")))
+        for kind in ("failure", "failed", "error"):
+            with self.subTest(type=kind):
+                self.api.route("POST", POLL, Resp(200, task_output({"type": kind})))
+                self.assert_fails("task_failed")
+        for lifecycle in ("failed", "failure", "error", "canceled", "cancelled", "aborted", "expired"):
+            with self.subTest(lifecycle=lifecycle):
+                reply = task_output(None)
+                reply["recordMap"]["task_output"][OUTPUT_KEY]["value"]["value"]["lifecycle"] = lifecycle
+                self.api.route("POST", POLL, Resp(200, reply))
+                self.assert_fails("task_failed")
+
+    def test_single_nesting_shape_is_understood(self):
+        self.export_ok(page_zip())
+        url = self.files.origin + "/f/t/export.zip"
+        self.api.route("POST", POLL, Resp(200, {"recordMap": {"task_output": {OUTPUT_KEY: {"value": {
+            "id": OUTPUT_KEY, "lifecycle": "in_progress",
+            "value": {"type": "complete", "exportURL": url, "pagesExported": 3}}}}}}))
+        self.assertEqual(self.run_backup().pages, 3)
+
+    def test_malformed_poll_replies_are_bad_responses(self):
+        self.api.route("POST", ENQUEUE, Resp(200, fixture("enqueue_export_space_response.json")))
+        for reply in ({"ok": True}, [], {"recordMap": []}, {"recordMap": {"task_output": [1]}},
+                      {"recordMap": {"task_output": "x"}}, {"recordMap": {"task_output": {OUTPUT_KEY: "x"}}}):
+            with self.subTest(reply=reply):
+                self.api.route("POST", POLL, Resp(200, reply))
+                self.assert_fails("bad_response")
+
+    def test_progress_is_logged_with_safe_values_only(self):
+        self.export_ok(page_zip())
+        self.api.route("POST", POLL,
+                       Resp(200, task_output({"type": "progress", "exportedCount": 12})),
+                       Resp(200, task_output({"type": "<b>odd type</b>", "exportedCount": "many"})),
+                       Resp(200, self.complete_output(self.files.origin + "/f/t/export.zip")))
+        self.run_backup()
+        log = self.out.getvalue()
+        self.assertIn("lifecycle=in_progress type=progress exported=12", log)
+        self.assertIn("type=? exported=?", log)
+        self.assertNotIn("odd type", log)
+        self.assertNotIn("/f/t/export.zip", log)
 
     def test_truncated_download_is_retried_then_fails_and_leaves_nothing(self):
         data = page_zip(pad=50_000)
@@ -605,7 +734,7 @@ class TestFailures(BackupTestCase):
         self.assertEqual(self.listing("daily"), [])
 
     def test_failure_ping_carries_the_fixed_reason(self):
-        self.api.route("POST", ENQUEUE, Resp(401, fixture("unauthorized_error.json")))
+        self.api.route("POST", SPACES, Resp(401, fixture("unauthorized_error.json")))
         self.assertEqual(self.run_once(), 1)
         self.assertEqual(self.hc.paths(), ["/ping/abc/start", "/ping/abc/fail"])
         self.assertEqual(self.hc_bodies()["/ping/abc/fail"], nb.REASONS["auth"])
@@ -633,7 +762,7 @@ class TestRotation(BackupTestCase):
     def test_nothing_is_pruned_after_a_failure(self):
         self.set_cfg(keep_daily=1)
         self.seed("daily", ["notion-2027-01-08.zip", "notion-2027-01-09.zip"])
-        self.api.route("POST", ENQUEUE, Resp(401, fixture("unauthorized_error.json")))
+        self.api.route("POST", SPACES, Resp(401, fixture("unauthorized_error.json")))
         self.assert_fails("auth")
         self.assertEqual(self.listing("daily"), ["notion-2027-01-08.zip", "notion-2027-01-09.zip"])
 
@@ -669,7 +798,7 @@ class TestRotation(BackupTestCase):
     def test_stale_partials_are_removed_at_the_start_of_a_run(self):
         self.seed("daily", ["notion-2027-01-09.zip.partial"])
         self.seed("monthly", ["notion-2026-12.zip.partial"])
-        self.api.route("POST", ENQUEUE, Resp(401, fixture("unauthorized_error.json")))
+        self.api.route("POST", SPACES, Resp(401, fixture("unauthorized_error.json")))
         self.assert_fails("auth")
         self.assertEqual(self.listing("daily"), [])
         self.assertEqual(self.listing("monthly"), [])
@@ -767,9 +896,43 @@ class TestSecretsNeverLeak(BackupTestCase):
 
     def assert_no_secrets(self, text):
         bodies = " ".join(r["body"].decode() for r in self.hc.requests)
-        for secret in (TOKEN, FILE_TOKEN):
+        for secret in (TOKEN, FILE_TOKEN, SIGNED_QUERY, USER_ID, "/f/t/export.zip"):
             self.assertNotIn(secret, text)
             self.assertNotIn(secret, bodies)
+
+    def signed_export(self, data=None, status=200, headers=None, **resp):
+        path = "/f/t/export.zip?" + SIGNED_QUERY
+        self.export_ok(page_zip() if data is None else data, path=path)
+        self.files.route("GET", path, Resp(status, page_zip() if data is None else data,
+                                           headers or {"Content-Type": "application/zip"}, **resp))
+        return path
+
+    def test_signed_link_success_path(self):
+        self.signed_export()
+        code, text = self.run_quietly()
+        self.assertEqual(code, 0)
+        self.assert_no_secrets(text)
+
+    def test_signed_link_download_denied_path(self):
+        self.signed_export(status=403, data=b"denied", headers={"Content-Type": "text/plain"})
+        code, text = self.run_quietly()
+        self.assertEqual(code, 1)
+        self.assert_no_secrets(text)
+
+    def test_signed_link_truncated_path(self):
+        data = page_zip(pad=20_000)
+        self.signed_export(data=data[:5_000], declared_length=len(data))
+        code, text = self.run_quietly()
+        self.assertEqual(code, 1)
+        self.assert_no_secrets(text)
+
+    def test_signed_link_redirect_path(self):
+        path = self.signed_export()
+        self.files.route("GET", path, Resp(302, b"", {"Location": self.other.origin + "/s.zip?" + SIGNED_QUERY}))
+        self.other.route("GET", "/s.zip?" + SIGNED_QUERY, Resp(200, page_zip(), {"Content-Type": "application/zip"}))
+        code, text = self.run_quietly()
+        self.assertEqual(code, 0)
+        self.assert_no_secrets(text)
 
     def test_success_path(self):
         self.export_ok(page_zip())
@@ -778,7 +941,7 @@ class TestSecretsNeverLeak(BackupTestCase):
         self.assert_no_secrets(text)
 
     def test_auth_failure_path(self):
-        self.api.route("POST", ENQUEUE, Resp(401, fixture("unauthorized_error.json")))
+        self.api.route("POST", SPACES, Resp(401, fixture("unauthorized_error.json")))
         code, text = self.run_quietly()
         self.assertEqual(code, 1)
         self.assert_no_secrets(text)
@@ -863,6 +1026,15 @@ class TestConfig(unittest.TestCase):
     def test_missing_space_id(self):
         self.assert_config_error(dict(self.env, NOTION_SPACE_ID=""))
 
+    def test_space_id_is_normalized(self):
+        cfg = nb.load_config(dict(self.env, NOTION_SPACE_ID=" 00000000000040008000000000000001 ".upper()))
+        self.assertEqual(cfg.space_id, SPACE_ID)
+
+    def test_invalid_space_id(self):
+        for value in ("not-a-uuid", SPACE_ID + "0", "00000000-0000-4000-8000-00000000000g", "a\r\nb"):
+            with self.subTest(value=value):
+                self.assert_config_error(dict(self.env, NOTION_SPACE_ID=value))
+
     def test_http_origins_only_for_loopback(self):
         self.assert_config_error(dict(self.env, NOTION_API_ORIGIN="http://www.notion.so"))
         self.assert_config_error(dict(self.env, NOTION_FILE_ORIGINS="https://file.notion.so,http://evil.example"))
@@ -933,6 +1105,12 @@ class TestShouldRun(unittest.TestCase):
     def test_export_rate_limit_keeps_normal_retries(self):
         state = self.state(1, 3, 30, kind="export_rate_limited")
         self.assertTrue(nb.should_run(self.cfg, self.at(4, 30), state, today_done=False))
+
+    def test_download_and_export_denials_keep_normal_retries(self):
+        for kind in ("download_denied", "export_denied", "never_started"):
+            with self.subTest(kind=kind):
+                state = self.state(1, 3, 30, kind=kind)
+                self.assertTrue(nb.should_run(self.cfg, self.at(4, 30), state, today_done=False))
 
     def test_cookie_failure_yesterday_does_not_block_today(self):
         state = self.state(3, 3, 30, kind="auth", day="2027-01-09")
@@ -1012,6 +1190,33 @@ class TestRunChild(unittest.TestCase):
         code = nb.run_child([sys.executable, "-c", "raise SystemExit(1)"], limit_s=10,
                             log=nb.Logger(stream=io.StringIO()))
         self.assertEqual(code, 1)
+
+
+class TestSpawn(unittest.TestCase):
+    def setUp(self):
+        self.hc = FakeServer()
+        self.hc.route("POST", "/ping/abc/fail", Resp(200, b"OK", {"Content-Type": "text/plain"}))
+        self.cfg = nb.Config(space_id=SPACE_ID, token_v2=TOKEN, file_token=FILE_TOKEN, dest=Path("/nonexistent"),
+                             tz=TZ, hc_url=self.hc.origin + "/ping/abc", run_hard_limit_min=2)
+        self.log = nb.Logger(stream=io.StringIO())
+
+    def tearDown(self):
+        self.hc.close()
+
+    def spawn_with(self, child_code):
+        with mock.patch.object(nb, "run_child", return_value=child_code) as run_child:
+            code = nb.make_spawn(self.cfg, FakeClock(BackupTestCase.START), self.log, ["python", "run"])()
+        run_child.assert_called_once_with(["python", "run"], 120, self.log)
+        return code
+
+    def test_a_run_killed_at_the_hard_limit_pings_fail(self):
+        self.assertEqual(self.spawn_with(nb.EXIT_KILLED), nb.EXIT_KILLED)
+        self.assertEqual([(r["path"], r["body"].decode()) for r in self.hc.requests],
+                         [("/ping/abc/fail", nb.REASONS["killed"])])
+
+    def test_a_run_that_exits_on_its_own_pings_nothing_extra(self):
+        self.assertEqual(self.spawn_with(nb.EXIT_FAILED), nb.EXIT_FAILED)
+        self.assertEqual(self.hc.requests, [])
 
 
 if __name__ == "__main__":
