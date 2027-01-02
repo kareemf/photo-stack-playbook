@@ -1,0 +1,26 @@
+{
+  "recordMap": {
+    "__version__": 3,
+    "task_output": {
+      "00000000-0000-4000-8000-0000000000aa": {
+        "spaceId": "00000000-0000-4000-8000-000000000001",
+        "value": {
+          "value": {
+            "id": "00000000-0000-4000-8000-0000000000aa",
+            "version": 1,
+            "createdAt": 1798000000000,
+            "updatedAt": 1798000000000,
+            "expireAt": 1798600000,
+            "eventName": "partitionedExportSpace",
+            "owner_space_id": "00000000-0000-4000-8000-000000000001",
+            "created_by_id": "00000000-0000-4000-8000-0000000000bb",
+            "created_by_table": "notion_user",
+            "lifecycle": "in_progress",
+          "value": {"exportURL": "__EXPORT_URL__", "pagesExported": 12, "type": "complete"}
+          },
+          "role": "reader"
+        }
+      }
+    }
+  }
+}

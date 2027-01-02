@@ -10,12 +10,13 @@ Run everything on the NAS over SSH unless a step says otherwise. For the exact c
 - Photo originals (`/volume1/photos/originals`) and Immich uploads (`/volume1/photos/uploads/from-immich`)
 - Immich's nightly database dumps (`/volume1/photos/uploads/from-immich/backups/immich-db-backup-*.sql.gz`)
 - Manual dumps (`/volume1/photos/backups/immich/`)
-- `.env` copies (`/volume1/photos/backups/config/env-*.env`)
+- `.env` and `notion.env` copies (`/volume1/photos/backups/config/env-*.env`, `notion-*.env`)
+- Notion exports (`/volume1/photos/backups/notion/`)
 - Docker's images and named volumes (`/volume1/@docker`), including Caddy's data
 - Tailscale's state (`/volume1/tailscale`), so the NAS keeps its tailnet name and IP
 
 **Lost** (on `/volume2`):
-- The repo working copy (`/volume2/scratch/photo-stack-playbook`), including `.env`
+- The repo working copy (`/volume2/scratch/photo-stack-playbook`), including `.env` and `notion.env`
 - The Postgres data folder (`/volume2/@photostack/postgres`, kept outside any UGOS shared folder; see "Why `@photostack`" below)
 - Immich's cache (`/volume2/scratch/immich/cache`): regenerates on its own
 - Immich's thumbnails and previews (`/volume2/scratch/immich/thumbs`, ~12 GB): regenerated from the originals in step 7 (hours of CPU; the timeline shows blank tiles until then)
@@ -30,6 +31,12 @@ These must be true **before** the drive fails:
   cd /volume2/scratch/photo-stack-playbook
   d=/volume1/photos/backups/config; mkdir -p "$d" && chmod 700 "$d"
   cp .env "$d/env-$(date +%Y%m%d-%H%M%S).env" && chmod 600 "$d"/env-*.env
+  ```
+- **After every `notion.env` change** (a cookie refresh), the same for the Notion cookies:
+  ```sh
+  cd /volume2/scratch/photo-stack-playbook
+  d=/volume1/photos/backups/config
+  cp notion.env "$d/notion-$(date +%Y%m%d-%H%M%S).env" && chmod 600 "$d"/notion-*.env
   ```
 - **After every Caddyfile change**, commit the live file to the repo as `compose/Caddyfile`.
 - **Watch the Healthchecks.io `immich-backup` check.** It alerts if no fresh nightly dump exists, which is the dump step 6 depends on.
@@ -54,7 +61,13 @@ ln -s ../.env compose/.env
 ```sh
 cp "$(ls -t /volume1/photos/backups/config/env-*.env | head -1)" .env && chmod 600 .env
 ```
-If the copy is missing or stale, rebuild it from `.env.example`. Each provider can re-issue its secret:
+Restore `notion.env` **before the first `up`**. Otherwise `make all up` stops at the Notion container, because its secrets mount refuses a missing file:
+```sh
+cp "$(ls -t /volume1/photos/backups/config/notion-*.env | head -1)" notion.env && chmod 600 notion.env
+```
+If there's no copy, create it from `notion.env.example`; a stale copy only costs a cookie refresh (see the README's Notion section).
+
+If the `.env` copy is missing or stale, rebuild it from `.env.example`. Each provider can re-issue its secret:
 - Cloudflare tunnel token: Cloudflare Zero Trust → Networks → Tunnels
 - Pushover user key and app tokens (`nas-watchtower`, `nas-diun`): pushover.net
 - Healthchecks.io ping URLs: each check's page

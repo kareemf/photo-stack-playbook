@@ -1,0 +1,62 @@
+# Notion backup (SPEC-2027-01-notion-backup.md; README "Notion (automatic)")
+# - notion-backup: exports the whole Notion workspace daily at 03:30 to ${NOTION_BACKUP_LOCATION}
+#   (daily/ and monthly/ zips) and pings Healthchecks.io (HC_PING_URL_NOTION; empty = dry run).
+#   Our own stdlib-only script (scripts/notion_backup.py), mounted read-only: no third-party code
+#   ever sees the Notion cookies.
+# - The cookies live in ../notion.env (gitignored, chmod 600; see notion.env.example), mounted into
+#   this container only. NOT in .env: compose/immich.yml loads all of .env into the Immich containers.
+#   A missing notion.env or destination makes `up` fail (create_host_path: false) instead of Docker
+#   quietly creating an empty directory in its place.
+# - Image pinned by digest and opted out of Watchtower, since this container holds the cookies.
+#   Diun announces new 3.13.x-alpine tags; the README explains how to bump the pin.
+# - Manual run: docker exec notion_backup python /scripts/notion_backup.py once
+name: photostack
+
+services:
+  notion-backup:
+    container_name: notion_backup
+    image: python:3.13.18-alpine@sha256:2dafa4c95926379dcc636436837cce19e084c7c42cf65f141e011529febca06e
+    restart: unless-stopped
+    # Root with every capability dropped except DAC_OVERRIDE: reads the NAS user's mode-600 notion.env
+    # and writes the destination even if UGOS File Manager resets the share's permissions.
+    user: "0:0"
+    entrypoint: ["python", "/scripts/notion_backup.py"]
+    command: ["loop"]
+    environment:
+      TZ: "${TZ:-America/New_York}"
+      PYTHONUNBUFFERED: "1"          # logs show up in `docker logs` immediately (loop, child and docker exec)
+      PYTHONDONTWRITEBYTECODE: "1"   # read-only filesystem and script mount
+      NOTION_SPACE_ID: "${NOTION_SPACE_ID:-}"   # empty = the script reports a config error and pings /fail
+      NOTION_KEEP_DAILY: "${NOTION_KEEP_DAILY:-30}"
+      NOTION_KEEP_MONTHLY: "${NOTION_KEEP_MONTHLY:-12}"
+      HC_PING_URL_NOTION: "${HC_PING_URL_NOTION:-}"
+      NOTION_SECRETS_FILE: /run/secrets/notion.env
+      NOTION_BACKUP_DIR: /backups
+    volumes:
+      - type: bind
+        source: ../scripts
+        target: /scripts
+        read_only: true
+      - type: bind
+        source: ../notion.env
+        target: /run/secrets/notion.env
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${NOTION_BACKUP_LOCATION:-/volume1/photos/backups/notion}"
+        target: /backups
+        bind:
+          create_host_path: false
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    cap_add:
+      - DAC_OVERRIDE
+    security_opt:
+      - no-new-privileges:true
+    labels:
+      com.centurylinklabs.watchtower.enable: "false"
+    # No ports, and no photo_net: it only talks to Notion and Healthchecks.io.

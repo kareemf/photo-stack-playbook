@@ -7,3 +7,12 @@
   max_tags: 5
   include_tags:
     - ^v\d+\.0\.0$
+
+# notion-backup (compose/notion.yml) pins python:3.13.x-alpine by digest and opts out of Watchtower,
+# because it holds the Notion cookies. Notify on new 3.13 patch releases so the pin gets bumped by hand.
+- name: docker.io/library/python:3.13-alpine
+  watch_mode: all
+  sort_tags: semver
+  max_tags: 5
+  include_tags:
+    - ^3\.13\.\d+-alpine$

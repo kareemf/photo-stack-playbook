@@ -1,0 +1,11 @@
+{
+  "spaceId": "00000000-0000-4000-8000-000000000001",
+  "exportOptions": {
+    "exportType": "markdown",
+    "timeZone": "America/New_York",
+    "locale": "en",
+    "collectionViewExportType": "currentView",
+    "includeContents": "everything"
+  },
+  "shouldExportComments": false
+}

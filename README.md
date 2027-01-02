@@ -43,6 +43,8 @@ graph TD
   K(Uptime Kuma) -->|down alerts| P
   H(heartbeat) -->|pings| HC[Healthchecks.io]
   HC -->|NAS silent / backup stale| P
+  N(notion-backup) -->|daily export| NB[/photos/backups/notion/]
+  N -->|pings| HC
 
   subgraph "UGREEN DXP4800 Plus (Docker host)"
     B
@@ -54,6 +56,8 @@ graph TD
     C
     U
     E
+    N
+    NB
   end
 ```
 
@@ -70,6 +74,7 @@ graph TD
 | Major-version notices   | Diun                     | Notify-only                                     |
 | Service monitoring      | Uptime Kuma              | Containers + public URLs → Pushover; dashboard via LAN/Tailscale |
 | Dead-man's switch       | Healthchecks.io          | NAS alive + backup freshness → Pushover/email   |
+| Notion backup           | notion-backup (own script)| Daily 03:30 → `backups/notion`; 30 daily + 12 monthly |
 
 ## 📂 Repository Structure
 
@@ -83,13 +88,16 @@ photo-stack/
 │   ├── watchtower.yml      # Watchtower + Diun
 │   ├── monitoring.yml      # heartbeat + Uptime Kuma
 │   ├── share.yml           # immich-public-proxy (public share host)
+│   ├── notion.yml          # Notion backup
 │   ├── Caddyfile           # Caddy site config; deployed as a copy to CADDYFILE_TARGET
 │   └── diun/images.yml
 ├── scripts/
 │   ├── heartbeat.sh        # Healthchecks.io pings (tests in scripts/tests/)
+│   ├── notion_backup.py    # daily Notion export (tests in scripts/tests/)
 │   ├── setup_nas_mount.sh  # Mac host only
 │   └── ...
 ├── .env.example
+├── notion.env.example      # Notion cookies template (notion.env is gitignored)
 ├── OPS-LOG-2026-12.md      # command-by-command record of the Dec 2026 recovery
 ├── SPEC-2026-12-maintenance.md
 ├── RUNBOOK-rebuild-volume2.md
@@ -105,6 +113,9 @@ photo-stack/
 │   └── backups/                    # Immich daily DB dumps
 └── backups/                        # Manual dumps, archives
     ├── immich/
+    ├── notion/                     # NOTION_BACKUP_LOCATION (root-owned, 0700)
+    │   ├── daily/                  # notion-YYYY-MM-DD.zip, newest 30
+    │   └── monthly/                # notion-YYYY-MM.zip, newest 12
     └── photoprism-final-2026-12-30/
 
 /volume2/                           # NVMe RAID1 (2× 1 TB mirror, since 2026-12-31)
@@ -135,6 +146,12 @@ cd photo-stack-playbook
 ```sh
 cp .env.example .env
 ln -s .env compose/.env
+```
+
+The Notion backup's cookies go in a separate file, which only its container mounts (see [Notion (automatic)](#notion-automatic)):
+
+```sh
+cp notion.env.example notion.env && chmod 600 notion.env
 ```
 
 ### Create Local Database Directories
@@ -470,9 +487,59 @@ Take a manual `pg_dumpall` before any major upgrade or Postgres change (see the 
 
 To restore, follow [Immich's backup and restore guide](https://docs.immich.app/administration/backup-and-restore).
 
+### Notion (automatic)
+The `notion-backup` container (`compose/notion.yml`, script `scripts/notion_backup.py`) exports the whole Notion workspace every day at 03:30: Markdown & CSV with files, the same zip as Notion's Settings → Export. It keeps the newest 30 daily exports in `/volume1/photos/backups/notion/daily/` and the first good export of each month in `monthly/` (newest 12). Both counts are set in `.env`. Old copies are only pruned after a new export downloads and validates. The spec is `SPEC-2027-01-notion-backup.md`.
+
+It uses Notion's internal export endpoints, signed in with your browser's session cookies, and calls them the way Notion's web app does (last checked 2027-01-01). There's no official API for a full export, and Notion can change these endpoints without notice. When that happens, the Healthchecks.io check fails and the manual export (Settings → Export all workspace content) is the fallback. Notion allows 3 workspace exports an hour per user, and manual runs count, so don't run it over and over while testing.
+
+**Setup**
+1. Healthchecks.io: create a check `notion-backup` (period 1 day, grace 3 hours). Put its ping URL in `.env` as `HC_PING_URL_NOTION`.
+2. `.env`: set `NOTION_SPACE_ID` (`.env.example` says where to find it).
+3. `notion.env`: fill in `NOTION_TOKEN_V2` and `NOTION_FILE_TOKEN` (`notion.env.example` says how), then `chmod 600 notion.env`. Only this container mounts it. Keep it out of `.env`, because `compose/immich.yml` loads all of `.env` into the Immich containers.
+4. `mkdir -p /volume1/photos/backups/notion`: the container won't create it, so a wrong path fails loudly instead of filling the wrong disk.
+5. `make notion up`, then a first run: `docker exec notion_backup python /scripts/notion_backup.py once`
+
+**Alerts.** Each run pings the check's `/start`, then success (size and page count) or `/fail` with a reason. The phone alert shows only the check name; the reason is in the check's event log on healthchecks.io. If the NAS was off at 03:30, the job catches up when it's back, with up to 3 attempts a day at least an hour apart. Common reasons:
+- `auth failed: refresh NOTION_TOKEN_V2 in notion.env` or `file download denied: refresh NOTION_FILE_TOKEN in notion.env`: a cookie expired or you logged out. No more automatic attempts that day.
+- `NOTION_SPACE_ID not found for this login`: the ID in `.env` is wrong, or the cookie belongs to another Notion account. No more automatic attempts that day.
+- `Notion's export limit reached (3 an hour)`: there were other exports in the past hour, such as manual runs. The next attempt, an hour later, normally works.
+- `export shrank by more than 50%`: the export is kept, but nothing is pruned that day. Check Notion for a mass deletion; if the shrink was intended, the next day's run clears the alert.
+- `blocked by Notion`, `network error`, `Notion server error`, `timeout`: usually transient. The job retries.
+- `export finished without a download link` or `unexpected response from Notion`: Notion probably changed its export API. See "Notion's export API changed" below.
+
+**Refreshing the cookies** (about once a year, or after logging out): copy fresh `token_v2` and `file_token` values into `notion.env`, then `docker restart notion_backup`. A restart is needed because a single-file bind mount keeps showing the old file when an editor replaces it. To retry the same day, run the manual command from step 5.
+
+**Restoring.** The exports are root-owned and mode 600, so copy one out through the container:
+```sh
+docker cp notion_backup:/backups/daily/notion-2027-01-10.zip /tmp/
+cd /tmp && unzip notion-2027-01-10.zip
+```
+Larger workspaces come as a zip of `Export-…-Part-N.zip` files: unzip each part too. Pages are Markdown files and databases are CSVs, with attachments next to them. Restoring into Notion itself is manual and out of scope.
+
+**Notion emails.** Each export may trigger a "your export is ready" email from Notion. If it does, filter it in your mail client.
+
+**Tests.** `python3 -m unittest discover -s scripts/tests -p 'test_*.py'` (fake Notion and Healthchecks servers on 127.0.0.1, no real sleeping). To run them in the pinned image on the NAS:
+```sh
+img=$(docker compose --env-file .env -f compose/notion.yml config --images)
+docker run --rm -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD/scripts:/scripts:ro" "$img" \
+  python -m unittest discover -s /scripts/tests -p 'test_*.py'
+```
+
+**Bumping the pinned image.** `compose/notion.yml` pins `python:3.13.x-alpine` by digest and Watchtower skips it, since the container holds the cookies. Diun sends a notice when a new 3.13 patch release is out. To bump, resolve the new tag's multi-arch digest on the Mac (no Docker needed):
+```sh
+tag=3.13.19-alpine   # the new tag from Diun's notice
+tok=$(curl -fsS "https://auth.docker.io/token?service=registry.docker.io&scope=repository:library/python:pull" \
+  | python3 -c 'import sys,json; print(json.load(sys.stdin)["token"])')
+curl -fsSI -H "Authorization: Bearer $tok" -H "Accept: application/vnd.oci.image.index.v1+json" \
+  "https://registry-1.docker.io/v2/library/python/manifests/$tag" | grep -i docker-content-digest
+```
+Put `python:<tag>@<digest>` in `compose/notion.yml`, push it to the NAS, run the tests in the new image (above), then `make notion up`.
+
+**Notion's export API changed.** The most reliable source is the web app itself: in the browser, open DevTools → Network, export one page (page menu → Export), then save the network log as a HAR file. Analyze it with a script that prints only endpoint paths, header names and the shape of the JSON, with values masked. The HAR holds your cookies and a signed download link, so keep it out of the repo and delete it afterward. Compare with `find_user_id`, `export_request` and `wait_for_export` in `scripts/notion_backup.py`. Maintained open-source exporters can help too: read their source, but don't run it with your cookies. Update the fixtures in `scripts/tests/fixtures/notion/` (shapes only, placeholder values: the repo is public) and the tests first.
+
 ### What the database backups don't cover
 - **Photo and video originals:** on the RAID array only. RAID survives up to two failed drives, but not deletion, theft, fire or the NAS itself failing. Off-site backup is out of scope for now. That matters more once Free Up Space removes items from iCloud.
-- **`.env` (secrets):** not in git, and it lives on `/volume2`. Save a copy to `/volume1/photos/backups/config/` after every change; the command is in the runbook below.
+- **`.env` and `notion.env` (secrets):** not in git, and they live on `/volume2`. Save copies to `/volume1/photos/backups/config/` after every change; the commands are in the runbook below.
 - **Everything else on `/volume2`** (an NVMe mirror: it survives one SSD failing, but not deletion or both failing): the repo working copy, the Postgres data folder, Immich's cache and thumbnails, Uptime Kuma's data and the live Caddyfile. All of it can be rebuilt in a few hours without losing data.
 
 ### If one `/volume2` NVMe fails

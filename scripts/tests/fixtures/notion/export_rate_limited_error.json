@@ -1,0 +1,14 @@
+{
+  "isNotionError": true,
+  "errorId": "00000000-0000-4000-8000-0000000000ee",
+  "name": "UserRateLimitResponse",
+  "clientData": {
+    "type": "export_space_rate_limited",
+    "windowLimit": 3,
+    "windowSeconds": 3600,
+    "retryAfterSeconds": 1798,
+    "resetAtMs": 1798000000000
+  },
+  "debugMessage": "Please try again later.",
+  "message": "Something went wrong. (429)"
+}

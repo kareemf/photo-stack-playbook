@@ -1,0 +1,6 @@
+{
+  "errorId": "00000000-0000-4000-8000-0000000000ee",
+  "name": "UnauthorizedError",
+  "message": "Token was invalid or expired.",
+  "clientData": {"type": "login_required"}
+}
