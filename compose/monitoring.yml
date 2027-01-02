@@ -59,13 +59,13 @@ services:
       - SYS_RAWIO
       - SYS_ADMIN   # NVMe SMART reads need it (upstream docs)
     devices:
-      - /dev/sda        # 4x 8 TB, RAID6 (/volume1)
-      - /dev/sdb
-      - /dev/sdc
-      - /dev/sdd
-      - /dev/nvme0      # NVMe: controller devices, not nvmeXn1 (upstream docs). 1 TB, /volume2 mirror
-      - /dev/nvme1      # 1 TB, /volume2 mirror
-      - /dev/nvme2      # 128 GB UGOS system drive
+      - /dev/sda:/dev/sda        # 4x 8 TB, RAID6 (/volume1)
+      - /dev/sdb:/dev/sdb
+      - /dev/sdc:/dev/sdc
+      - /dev/sdd:/dev/sdd
+      - /dev/nvme0:/dev/nvme0      # NVMe: controller devices, not nvmeXn1 (upstream docs). 1 TB, /volume2 mirror
+      - /dev/nvme1:/dev/nvme1      # 1 TB, /volume2 mirror
+      - /dev/nvme2:/dev/nvme2      # 128 GB UGOS system drive
     ports:
       - "8090:8080"     # web UI (8080 is Caddy's). InfluxDB's 8086 stays unpublished.
     volumes:
