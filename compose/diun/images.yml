@@ -25,3 +25,53 @@
   max_tags: 5
   include_tags:
     - ^v\d+\.\d+\.\d+-omnibus$
+
+# Pinned majors that Watchtower keeps patched within the major, but would leave on a dead major
+# forever (as happened with Immich v2). Notify on a new major release (X.0.0, no pre-releases),
+# then bump the tag by hand after reading the release notes.
+- name: docker.io/louislam/uptime-kuma:2
+  watch_mode: all
+  sort_tags: semver
+  max_tags: 5
+  include_tags:
+    - ^\d+\.0\.0$
+- name: docker.io/nickfedor/watchtower:1
+  watch_mode: all
+  sort_tags: semver
+  max_tags: 5
+  include_tags:
+    - ^\d+\.0\.0$
+- name: docker.io/crazymax/diun:4
+  watch_mode: all
+  sort_tags: semver
+  max_tags: 5
+  include_tags:
+    - ^\d+\.0\.0$
+- name: docker.io/library/caddy:2
+  watch_mode: all
+  sort_tags: semver
+  max_tags: 5
+  include_tags:
+    - ^\d+\.0\.0$
+# The only unauthenticated public surface (share.<your-domain>): keep it on a supported major.
+- name: docker.io/alangrainger/immich-public-proxy:4
+  watch_mode: all
+  sort_tags: semver
+  max_tags: 5
+  include_tags:
+    - ^\d+\.0\.0$
+
+# Immich's database images (compose/immich.yml) are pinned by digest and never auto-updated.
+# Immich's release notes say when to move them; these are a reminder that newer ones exist.
+- name: docker.io/valkey/valkey:9
+  watch_mode: all
+  sort_tags: semver
+  max_tags: 5
+  include_tags:
+    - ^\d+\.0\.0$
+# New VectorChord releases for Postgres 19, and any newer Postgres major (20+)
+- name: ghcr.io/immich-app/postgres:19-vectorchord1.5.0
+  watch_mode: all
+  max_tags: 10
+  include_tags:
+    - ^(19|[2-9]\d)-vectorchord\d+\.\d+\.\d+$

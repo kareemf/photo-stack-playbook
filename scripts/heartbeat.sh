@@ -1,7 +1,7 @@
 #!/bin/sh
 # heartbeat.sh: outbound "dead man's switch" pings to Healthchecks.io (POSIX sh / busybox).
 #
-# Three checks, each with its own Healthchecks.io ping URL:
+# Four checks, each with its own Healthchecks.io ping URL:
 #   nas    - pinged every run. If pings stop (NAS down, internet down, Docker stuck),
 #            Healthchecks.io alerts you. Nothing on the NAS can report its own death.
 #   backup - success if the newest Immich DB backup (immich-db-backup-*.sql.gz) is newer than
@@ -10,16 +10,20 @@
 #   raid   - success if every md array in MDSTAT_FILE has all members ([UU], [UUUU]) and none is
 #            marked faulty (F); otherwise pings /fail naming the array (and any rebuild progress).
 #            /proc/mdstat isn't namespaced, so a container sees the host's arrays.
+#   disk   - success if every volume in DISK_PATHS is below DISK_MAX_PERCENT used (df); otherwise
+#            pings /fail naming the volume. Any mounted path on a volume reports the whole volume.
 #
 # Usage: heartbeat.sh once   # one pass (used by tests / manual runs)
 #        heartbeat.sh loop   # forever, every HEARTBEAT_INTERVAL_SECONDS (container entrypoint)
 #
 # Env:
-#   HC_PING_URL_NAS, HC_PING_URL_BACKUP, HC_PING_URL_RAID   empty = dry run (print, don't ping)
+#   HC_PING_URL_NAS, HC_PING_URL_BACKUP, HC_PING_URL_RAID, HC_PING_URL_DISK   empty = dry run
 #   BACKUP_DIR                            default /backups
 #   BACKUP_MAX_AGE_HOURS                  default 26 (Immich backs up daily at 02:00)
 #   BACKUP_MIN_SIZE_KB                    default 1024 (a real dump is tens of MB)
 #   MDSTAT_FILE                           default /proc/mdstat
+#   DISK_PATHS                            space-separated label:path pairs, default "volume1:/backups"
+#   DISK_MAX_PERCENT                      default 85 (fail at or above)
 #   HEARTBEAT_INTERVAL_SECONDS            default 300
 set -u
 
@@ -31,6 +35,9 @@ HC_PING_URL_NAS="${HC_PING_URL_NAS:-}"
 HC_PING_URL_BACKUP="${HC_PING_URL_BACKUP:-}"
 HC_PING_URL_RAID="${HC_PING_URL_RAID:-}"
 MDSTAT_FILE="${MDSTAT_FILE:-/proc/mdstat}"
+HC_PING_URL_DISK="${HC_PING_URL_DISK:-}"
+DISK_PATHS="${DISK_PATHS:-volume1:/backups}"
+DISK_MAX_PERCENT="${DISK_MAX_PERCENT:-85}"
 
 log() { echo "$(date '+%Y-%m-%dT%H:%M:%S') $*"; }
 
@@ -97,6 +104,24 @@ check_raid() {
     }' "$MDSTAT_FILE"
 }
 
+# Prints a one-line verdict and returns 0 (all volumes below the limit) / 1 (full or unreadable).
+check_disk() {
+  ok=""; bad=""
+  for pair in $DISK_PATHS; do
+    label="${pair%%:*}"; path="${pair#*:}"
+    pct="$(df -P "$path" 2>/dev/null | awk 'NR == 2 { sub("%", "", $5); print $5 }')"
+    case "$pct" in
+      ''|*[!0-9]*) bad="${bad:+$bad; }$label: cannot read $path" ;;
+      *) if [ "$pct" -ge "$DISK_MAX_PERCENT" ]; then bad="${bad:+$bad; }$label $pct%"
+         else ok="${ok:+$ok, }$label $pct%"; fi ;;
+    esac
+  done
+  if [ -n "$bad" ]; then
+    echo "over limit ${DISK_MAX_PERCENT}% or unreadable: $bad${ok:+ (ok: $ok)}"; return 1
+  fi
+  echo "below limit ${DISK_MAX_PERCENT}%: $ok"; return 0
+}
+
 run_once() {
   ping_hc nas "$HC_PING_URL_NAS" success "alive"
   if verdict="$(check_backup)"; then
@@ -108,6 +133,11 @@ run_once() {
     ping_hc raid "$HC_PING_URL_RAID" success "$verdict"
   else
     ping_hc raid "$HC_PING_URL_RAID" fail "$verdict"
+  fi
+  if verdict="$(check_disk)"; then
+    ping_hc disk "$HC_PING_URL_DISK" success "$verdict"
+  else
+    ping_hc disk "$HC_PING_URL_DISK" fail "$verdict"
   fi
 }
 

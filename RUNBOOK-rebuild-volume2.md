@@ -40,6 +40,12 @@ These must be true **before** the drive fails:
   cp notion.env "$d/notion-$(date +%Y%m%d-%H%M%S).env" && chmod 600 "$d"/notion-*.env
   ```
 - **After every Caddyfile change**, commit the live file to the repo as `compose/Caddyfile`.
+- **After every Uptime Kuma change** (a monitor or notification added or edited), archive its data to the RAID array. Kuma is down for a few seconds:
+  ```sh
+  d=/volume1/photos/backups/config; ts=$(date +%Y%m%dT%H%M%S)
+  docker stop uptime_kuma; tar -C /volume2/scratch -czf "$d/uptime-kuma-$ts.tgz" --exclude='uptime-kuma/kuma.db.bak-*' uptime-kuma; docker start uptime_kuma
+  chmod 600 "$d/uptime-kuma-$ts.tgz"
+  ```
 - **Watch the Healthchecks.io `immich-backup` check.** It alerts if no fresh nightly dump exists, which is the dump step 6 depends on.
 
 ## Steps
@@ -70,10 +76,11 @@ If there's no copy, create it from `notion.env.example`; a stale copy only costs
 
 If the `.env` copy is missing or stale, rebuild it from `.env.example`. Each provider can re-issue its secret:
 - Cloudflare tunnel token: Cloudflare Zero Trust → Networks → Tunnels
-- Pushover user key and app tokens (`nas-watchtower`, `nas-diun`): pushover.net
-- Healthchecks.io ping URLs: each check's page
+- Pushover user key and app tokens (`nas-watchtower`, `nas-diun`, `nas-scrutiny`; `nas-uptime-kuma` lives in Kuma's own data): pushover.net
+- Healthchecks.io ping URLs (`nas`, `immich-backup`, `raid`, `disk`; `kuma` lives in Kuma's monitor): each check's page
+- Scrutiny's `SCRUTINY_INFLUXDB_PASSWORD` and `SCRUTINY_INFLUXDB_TOKEN`: any new random values (`openssl rand -hex 24`); its history is gone with `/volume2` anyway
 
-**Exception: `DB_PASSWORD` must be the old value**, because the dump in step 6 restores the old password too. If you don't have it, finish step 6, then reset the password to match `.env`:
+`DB_PASSWORD` can be a new value when restoring Immich's nightly dump (step 6): it's a single-database `pg_dump` and holds no roles or passwords. **Only if you restore a manual `pg_dumpall` dump instead** (`/volume1/photos/backups/immich/manual-*.sql.gz`), it brings back the old password: reuse the old value, or reset it afterwards to match `.env`:
 ```sh
 docker exec immich_postgres psql -U postgres -c "ALTER USER postgres PASSWORD '<DB_PASSWORD from .env>';"
 ```
@@ -105,14 +112,15 @@ docker start immich_postgres && sleep 15
 
 ### 6. Restore the newest database dump
 This is the official procedure from [Immich's backup and restore guide](https://docs.immich.app/administration/backup-and-restore); check it for changes first.
-It was tested on 2026-12-30 against Postgres 19 in a throwaway container: it took 24 seconds and every count matched.
+Immich's nightly dumps (`immich-db-backup-*.sql.gz`) are single-database `pg_dump`s: restore them **into the `immich` database**, which step 5 created empty. (Piped into `postgres` instead, the tables land in the wrong database and Immich starts with an empty library.)
+Tested 2027-01-02 with that night's dump against Postgres 19 in a throwaway container: 19 seconds, no errors, and every count matched the live database (assets, albums, faces, smart search, vchord version).
 ```sh
 f=$(ls -t /volume1/photos/uploads/from-immich/backups/immich-db-backup-*.sql.gz | head -1); echo "$f"
 gunzip --stdout "$f" \
   | sed "s/SELECT pg_catalog.set_config('search_path', '', false);/SELECT pg_catalog.set_config('search_path', 'public, pg_catalog', true);/g" \
-  | docker exec -i immich_postgres psql --dbname=postgres --username=postgres
+  | docker exec -i immich_postgres psql --dbname=immich --username=postgres
 ```
-Two errors are expected and harmless: `current user cannot be dropped` and `role "postgres" already exists`.
+A **manual** `pg_dumpall` dump (`manual-*.sql.gz`, taken before upgrades) is a whole-cluster dump: restore it with `--dbname=postgres` instead. Two errors are then expected and harmless: `current user cannot be dropped` and `role "postgres" already exists`. Tested 2026-12-30 (24 seconds, counts matched).
 
 ### 7. Start everything and verify
 ```sh

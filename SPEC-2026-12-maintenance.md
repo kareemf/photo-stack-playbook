@@ -1,6 +1,6 @@
 # Spec: Photo-Stack Recovery, Upgrade, Hardening & Monitoring (Dec 2026)
 
-Status: **APPROVED 2026-12-30** — in progress
+Status: **APPROVED 2026-12-30**. Phases 0–10 done (2027-01-02); Phase 11 (retro review gaps) in progress
 
 Command history: [OPS-LOG-2026-12.md](OPS-LOG-2026-12.md)
 
@@ -218,7 +218,7 @@ Steps (each state change announced first; production untouched until step 4):
   - [x] ~~Open issue~~ **Accepted 2027-01-01 (user):** sharing an original from the iOS app fails through Access (works on home Wi-Fi). Workaround: home Wi-Fi or Tailscale. Diagnosis moved to Follow-ups.
   - [x] Confirm a background upload off-LAN (user 2027-01-01: works over cellular within the cap; closed, watch over time).
   - [x] Cloudflare API token: user lets it lapse (expires 2027-01-09). A new token is needed for any later API work.
-  - Optional hardening (backlog, not scheduled): a Docker socket proxy in front of Uptime Kuma (list/inspect containers only). Matters only if Kuma is ever exposed beyond the LAN and tailnet.
+  - Optional hardening (backlog, not scheduled): a Docker socket proxy in front of Uptime Kuma (list/inspect containers only). Matters only if Kuma is ever exposed beyond the LAN and tailnet. **Done 2027-01-01** (see Follow-ups).
 - [x] Review existing share links: none exist (0 in baseline)
 
 Risks:
@@ -275,6 +275,46 @@ Risks:
 - Drive letters can shift after a drive swap; Scrutiny tracks drives by serial/WWN, so history survives, but the `devices` list must still name every drive.
 
 Rollback: `docker compose --env-file .env -f compose/monitoring.yml rm -sf scrutiny`, revert the compose change, delete `/volume2/scratch/scrutiny`. Nothing else depends on it.
+
+### Phase 11 — Retro review gaps (Fable review 2027-01-02, verified on the NAS, user approved)
+A second model (Fable) reviewed the finished spec, docs and compose files against the goals. I checked each claim on the NAS before planning. User decisions: close 1–6 now; add 7 to scope; do 8 now (low effort); accept the rest.
+
+- [x] 1. **Unwatched watchers.** Kuma monitors added by DB insert (copies of `scrutiny` / the share monitor, with their Pushover link; backup `kuma.db.bak-20270102b`): Docker `watchtower`, `diun`, `socket_proxy` (300s, 2 retries). All up on first check
+- [x] 2. **Nothing watched Kuma.** Healthchecks.io check `kuma` (5m period, 10m grace; created by user) + Kuma HTTP monitor "Kuma alive → Healthchecks" that GETs its ping URL every 5 min. If Kuma dies, pings stop and Healthchecks alerts (by Pushover and email). Up on first check (200)
+- [x] 3. **Nothing alerted if Cloudflare Access stopped guarding Immich** (the public monitor sends the service token, so it stays green either way). Kuma HTTP monitor "Access guard (anonymous → 302)": `photos.<domain>/api/server/ping`, no headers, max redirects 0, accepted 302. Up on first check (302 to the Access login)
+- [ ] 4. **Update blind spots.** `compose/diun/images.yml`: new-major watches for uptime-kuma, watchtower, diun, caddy, immich-public-proxy, valkey (`^\d+\.0\.0$`, no pre-releases); Immich Postgres VectorChord releases for PG 19 or a newer PG. Regexes tested against real tag names. Deploy: restart Diun (file mount keeps the old copy)
+- [x] 5. **Stale Kuma archive.** New archive `/volume1/photos/backups/config/uptime-kuma-20270102T100727.tgz` (excludes the `kuma.db.bak-*` copies). Runbook "Keep this runbook working" now says to re-archive after every Kuma change, with the command
+- [x] 6. **Restore of a nightly dump never exercised. Found a real bug.** Immich v4's nightly `immich-db-backup-*` is a single-database `pg_dump` (no roles, no `CREATE DATABASE`), unlike the manual `pg_dumpall` dumps. The runbook piped it into `--dbname=postgres`, which restores cleanly but into the wrong database: Immich would start with an empty library. Re-tested into `--dbname=immich` with that night's dump in a throwaway, network-less PG 19 container: 19 s, no errors, counts identical to live (27,610 assets, 7 albums, 14,700 faces, 16,001 smart-search rows, vchord 1.5.0). Runbook step 6 fixed; the "`DB_PASSWORD` must be the old value" exception now applies only to manual `pg_dumpall` restores
+- [ ] 7. **Doc drift.** Spec status / socket-proxy backlog / SMART-gap lines; runbook secrets list (`nas-scrutiny`, Scrutiny InfluxDB values, all Healthchecks checks); `.env.example` leftovers from the removed backup script (`BACKUP_DIR`, `RETENTION_DAYS`, `IMMICH_DB_PASSWORD`); README Kuma monitor table, Diun description, heartbeat description. Done on branch `phase-11-retro`; merge pending
+- [ ] 8. **Disk-space alert.** `scripts/heartbeat.sh` `disk` check: `df -P` on one mounted path per volume (`volume1:/backups`, `volume2:/vol2`), fail at ≥ `DISK_MAX_PERCENT` (85) or if a path can't be read. `/vol2` is an empty root-owned folder `/volume2/@photostack/df-probe` mounted read-only, so the root heartbeat container sees no app data. Test-first: 9 new tests failed, then 37/37 pass on macOS and in the busybox image on the NAS. Needs the user's Healthchecks `disk` check (period 10m, grace 30m) → `HC_PING_URL_DISK` in `.env`; then recreate `heartbeat`
+- [ ] 9. **Secrets and root-run scripts on NFS-exported shares** (plan below; awaiting approval of the plan)
+
+Accepted (user, 2027-01-02): Pushover as the only channel for Kuma/Scrutiny/Watchtower/Diun (Healthchecks also emails; user will buy Pushover when prompted); auto-updated `latest` images for socket-proxy, tailscale, cloudflared, curl; UGOS updates and the SSH key-only override stay manual checks.
+
+#### Step 9 plan: move secrets and app data off the NFS exports
+Verified 2027-01-02: `/etc/exports` shares `/volume2/scratch` (rw, to both Macs) and `/volume1/photos` (rw, MacBook) with `all_squash,anonuid=1000`: every NFS client acts as `reem`, who owns `.env`, so `chmod 600` doesn't help. NFSv3 trusts the client's hostname/IP. Anything that can pass as one of the Macs on the LAN (or malware on a Mac) can read every secret, or edit `scripts/heartbeat.sh` / the compose files, which then run as root.
+
+Exposed today:
+- `/volume2/scratch/photo-stack-playbook`: the deploy repo, `.env` (all tokens), `notion.env` (Notion cookies), `scripts/` (run as root in containers), compose files
+- `/volume2/scratch/uptime-kuma` (`kuma.db` holds the Access service token and Pushover token), `scrutiny` (InfluxDB token in its config), `caddy` (Caddyfile, certs), `.cloudflared`
+- `/volume1/photos/backups/config` (`.env`, `notion.env` copies and Kuma archives)
+- Not secrets, stays: `/volume2/scratch/immich/{cache,thumbs}`, `Landing`, the photo folders. Immich's nightly DB dumps stay in the upload folder (Immich writes them there; they hold only hashed credentials) and `/volume1/photos/backups/notion` is the Notion project's call (flag to the user)
+
+Target (outside every share, so no NFS and no UGOS File Manager permission resets, like Postgres since Phase 6a):
+- `/volume2/@photostack/repo` (owned `reem`, `0700`): the git working copy, `.env`, `notion.env`. The laptop's `nas` remote URL changes to this path
+- `/volume2/@photostack/{uptime-kuma,scrutiny,caddy,cloudflared}`: app data (owned by the container user, `0700`)
+- `/volume1/@photostack/backups/config` (root-created, owned `reem`, `0700`): the `.env` / `notion.env` copies and Kuma archives
+- `scratch` keeps only the Landing zone and Immich cache/thumbs
+
+Steps (one maintenance window, ~45–60 min; Kuma, Scrutiny, Caddy and cloudflared down for a few minutes each, Immich for ~1 min while compose paths change):
+1. Create the folders from a throwaway root container (reem can't write under `@photostack`)
+2. `git clone` / `cp -a` the repo with `.env` and `notion.env` to the new path; update the laptop's `nas` remote; `.env` data paths (`UPTIME_KUMA_DATA_LOCATION`, `SCRUTINY_DATA_LOCATION`, `CADDYFILE_TARGET`, `CADDY_CERTS_DIR`) and cloudflared's hard-coded mount in `compose/cloudflare.yml` (`/volume2/scratch/.cloudflared`: an old `cert.pem`, mode 000 so NFS clients can't read it, probably unused with a tunnel token; check, then move or drop) to the new locations
+3. Per app: stop, copy with permissions (`cp -a` in a root container), start from the new repo path, check it's healthy and its Kuma monitor is green
+4. Move the config backups to `/volume1/@photostack/backups/config`; update the heartbeat/backup docs that reference the old path
+5. After a day of green: delete the old copies from `scratch` and `/volume1/photos/backups/config` (ask first)
+6. Docs: README, runbook (paths, the `@photostack` creation step now covers all folders), ops log; grep for every old path
+
+Risks: a missed path reference leaves a container on the old (exported) data → step 6 grep plus each app's health check. The laptop remote change affects the other session's workflow too → tell the user. Rollback per app: point its path back at the untouched old copy (deleted only in step 5).
 
 ## Pending recreate (apply after next NAS update/reboot)
 
@@ -355,7 +395,7 @@ Queued changes:
 - 2026-12-30: Postgres 19 migration as a separate phase after v4 settles (PG14 is EOL Nov 2026)
 - 2026-12-30: Alerts: free or one-time cost only, no monthly fees; emergency-level alerts nice-to-have, not required. Push service: **Pushover** ($5 one-time); email copies not requested
 - 2026-12-30: Off-site backup explicitly out of scope
-- 2026-12-31: UGOS notification delivery (needs the UGREEN phone app as a "receiving source") deferred. The Healthchecks.io `raid` check covers array degradation, and SMART pre-failure warnings are an accepted gap for now
+- 2026-12-31: UGOS notification delivery (needs the UGREEN phone app as a "receiving source") deferred. The Healthchecks.io `raid` check covers array degradation, and SMART pre-failure warnings are an accepted gap for now **Superseded 2027-01-02:** UGOS push can't be configured; SMART is covered by Scrutiny (Phase 10).
 - 2026-12-31: Don't recreate the SSD cache UGOS flagged as upgradable. Reuse that NVMe to mirror Volume 2 and move Immich thumbnails onto Volume 2 (Phase 6a). No read-write cache on a single SSD
 - 2027-01-01: Uploads over 100 MB can't pass Cloudflare's free plan (confirmed in the header test). Accepted as an existing limitation: large videos upload at home over the LAN URL. Family accounts' large videos wait for Immich's chunked uploads (on its roadmap). No paid plan, no non-Cloudflare upload path for now
 - 2026-12-31: Public access: Tailscale for family accounts is a non-starter. Leaning towards Cloudflare Access, with a public share host and edge filters (rate limit, bot filtering) regardless. A header test on the iOS app gates it, and public with stronger logins is the fallback (Phase 9, pending approval)

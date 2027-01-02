@@ -1,7 +1,8 @@
 # Monitoring
 # - heartbeat:   outbound pings to Healthchecks.io (hosted). Detects the cases nothing on the NAS can
 #                report itself: NAS down, internet down, Docker stuck, stale Immich DB backups, and a
-#                degraded RAID array (it reads /proc/mdstat, which shows the host's arrays).
+#                degraded RAID array (it reads /proc/mdstat, which shows the host's arrays), and a volume
+#                at or over 85% full (df on one mounted path per volume).
 #                See scripts/heartbeat.sh. HC_PING_URL_* come from .env (empty = dry run, logs only).
 # - uptime-kuma: inside-out checks (containers + the public URL via Cloudflare) -> Pushover.
 #                Reads container state through socket-proxy (Docker host "nas" = tcp://socket-proxy:2375).
@@ -24,6 +25,9 @@ services:
       HC_PING_URL_NAS: "${HC_PING_URL_NAS:-}"
       HC_PING_URL_BACKUP: "${HC_PING_URL_BACKUP:-}"
       HC_PING_URL_RAID: "${HC_PING_URL_RAID:-}"
+      HC_PING_URL_DISK: "${HC_PING_URL_DISK:-}"
+      DISK_PATHS: "volume1:/backups volume2:/vol2"
+      DISK_MAX_PERCENT: "85"
       BACKUP_DIR: /backups
       BACKUP_MAX_AGE_HOURS: "26"
       HEARTBEAT_INTERVAL_SECONDS: "600"   # matches the Healthchecks.io "nas" period (10m; grace 30m)
@@ -31,6 +35,8 @@ services:
       - "../scripts:/scripts:ro"
       # Immich writes its daily DB dumps to <UPLOAD_LOCATION>/backups
       - "${UPLOAD_LOCATION}/backups:/backups:ro"
+      # An empty folder, only so df can see /volume2 (no app data exposed to this root container)
+      - "/volume2/@photostack/df-probe:/vol2:ro"
 
   uptime-kuma:
     container_name: uptime_kuma

@@ -39,9 +39,26 @@ md1 : active raid6 sda2[0] sdd2[3] sdc2[2] sdb2[1]
 unused devices: <none>
 MD
 
-run() { # dir [mdstat file] -> output of one dry-run pass
+# Fake df: prints `df -P` output using the use% listed for each path in $FAKE_DF ("<path> <pct>" lines).
+# A path not listed makes it fail like df does for a missing path.
+mkdir -p "$TMP/bin"
+cat > "$TMP/bin/df" <<'SH'
+#!/bin/sh
+p=""; for a in "$@"; do p="$a"; done
+pct="$(awk -v p="$p" '$1 == p { print $2 }' "$FAKE_DF")"
+[ -n "$pct" ] || { echo "df: $p: No such file or directory" >&2; exit 1; }
+echo "Filesystem     1024-blocks      Used Available Capacity Mounted on"
+echo "/dev/fake         1000000    500000    500000      $pct% $p"
+SH
+chmod +x "$TMP/bin/df"
+HEALTHY_DF="$TMP/df-healthy"
+printf '/backups 8\n/vol2 2\n' > "$HEALTHY_DF"
+
+run() { # dir [mdstat file] [fake df file] -> output of one dry-run pass
   BACKUP_DIR="$1" BACKUP_MAX_AGE_HOURS=26 MDSTAT_FILE="${2:-$HEALTHY_MDSTAT}" \
-    HC_PING_URL_NAS="" HC_PING_URL_BACKUP="" HC_PING_URL_RAID="" \
+    FAKE_DF="${3:-$HEALTHY_DF}" PATH="$TMP/bin:$PATH" \
+    DISK_PATHS="volume1:/backups volume2:/vol2" DISK_MAX_PERCENT=85 \
+    HC_PING_URL_NAS="" HC_PING_URL_BACKUP="" HC_PING_URL_RAID="" HC_PING_URL_DISK="" \
     sh "$SCRIPT" once 2>&1
 }
 
@@ -171,6 +188,36 @@ assert_contains "scrub on healthy array is success" "$out" "raid: success"
 out="$(run "$fresh" "$TMP/no-such-mdstat")"
 assert_contains "nas still pings when raid fails" "$out" "nas: success"
 assert_contains "backup still checked when raid fails" "$out" "backup: success"
+
+# --- Disk space checks (fake df; DISK_MAX_PERCENT=85) ---
+
+# 17. Both volumes well under the limit -> disk OK, naming each with its use
+out="$(run "$fresh")"
+assert_contains "healthy disks report success" "$out" "disk: success"
+assert_contains "healthy disk lists volume1" "$out" "volume1 8%"
+assert_contains "healthy disk lists volume2" "$out" "volume2 2%"
+
+# 18. One volume at the limit -> FAIL, naming it and the limit
+f="$TMP/df-full"; printf '/backups 8\n/vol2 85\n' > "$f"
+out="$(run "$fresh" "$HEALTHY_MDSTAT" "$f")"
+assert_contains "volume at limit reports fail" "$out" "disk: fail"
+assert_contains "full volume is named" "$out" "volume2 85%"
+assert_contains "limit is stated" "$out" "limit 85%"
+
+# 19. Just under the limit -> still OK
+f="$TMP/df-84"; printf '/backups 84\n/vol2 2\n' > "$f"
+out="$(run "$fresh" "$HEALTHY_MDSTAT" "$f")"
+assert_contains "84% is under the limit" "$out" "disk: success"
+
+# 20. A path df can't read (mount missing) -> FAIL, not a silent pass
+f="$TMP/df-missing"; printf '/backups 8\n' > "$f"
+out="$(run "$fresh" "$HEALTHY_MDSTAT" "$f")"
+assert_contains "unreadable path reports fail" "$out" "disk: fail"
+assert_contains "unreadable path is named" "$out" "volume2: cannot read"
+
+# 21. A disk failure doesn't stop the other checks
+assert_contains "nas still pings when disk fails" "$out" "nas: success"
+assert_contains "raid still checked when disk fails" "$out" "raid: success"
 
 echo; echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]
