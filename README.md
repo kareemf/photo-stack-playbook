@@ -490,7 +490,7 @@ To restore, follow [Immich's backup and restore guide](https://docs.immich.app/a
 ### Notion (automatic)
 The `notion-backup` container (`compose/notion.yml`, script `scripts/notion_backup.py`) exports the whole Notion workspace every day at 03:30: Markdown & CSV with files, the same zip as Notion's Settings → Export. It keeps the newest 30 daily exports in `/volume1/photos/backups/notion/daily/` and the first good export of each month in `monthly/` (newest 12). Both counts are set in `.env`. Old copies are only pruned after a new export downloads and validates. The spec is `SPEC-2027-01-notion-backup.md`.
 
-It uses Notion's internal export endpoints, signed in with your browser's session cookies, and calls them the way Notion's web app does (last checked 2027-01-01). There's no official API for a full export, and Notion can change these endpoints without notice. When that happens, the Healthchecks.io check fails and the manual export (Settings → Export all workspace content) is the fallback. Notion allows 3 workspace exports an hour per user, and manual runs count, so don't run it over and over while testing.
+It uses Notion's internal export endpoints, signed in with your browser's session cookies, and calls them the way Notion's web app does (last checked 2027-01-01). There's no official API for a full export, and Notion can change these endpoints without notice. When that happens, the Healthchecks.io check fails and the manual export (Settings → Export all workspace content) is the fallback. Notion allows each user 3 workspace exports an hour and 5 in any 24 hours. Manual runs count too, so a day of testing can block the next day's backup.
 
 **Setup**
 1. Healthchecks.io: create a check `notion-backup` (period 1 day, grace 3 hours). Put its ping URL in `.env` as `HC_PING_URL_NOTION`.
@@ -503,6 +503,7 @@ It uses Notion's internal export endpoints, signed in with your browser's sessio
 - `auth failed: refresh NOTION_TOKEN_V2 in notion.env` or `file download denied: refresh NOTION_FILE_TOKEN in notion.env`: a cookie expired or you logged out. No more automatic attempts that day.
 - `NOTION_SPACE_ID not found for this login`: the ID in `.env` is wrong, or the cookie belongs to another Notion account. No more automatic attempts that day.
 - `Notion's export limit reached (3 per 60 min)`: there were other exports in the past hour, such as manual runs. The next attempt, an hour later, normally works.
+- `Notion's export limit reached (5 per 1440 min)`: there were 5 exports in the past 24 hours, such as test runs. The day's other attempts fail the same way, and the next day's run normally works. To back up sooner, run the manual command from step 5 once the reset time in the reason has passed.
 - `Notion refused the export` or `export download refused … by a host other than Notion's file host`: the cookie works, but Notion or the download link said no. The job retries; if it persists, check the account can export the workspace.
 - `export shrank by more than 50%`: the export is kept, but nothing is pruned that day. Check Notion for a mass deletion; if the shrink was intended, the next day's run clears the alert.
 - `blocked by Notion`, `rate limited by Notion`, `network error`, `Notion server error`: usually transient. The job retries.
@@ -513,10 +514,11 @@ It uses Notion's internal export endpoints, signed in with your browser's sessio
 
 **Restoring.** The exports are root-owned and mode 600, so copy one out through the container:
 ```sh
-docker cp notion_backup:/backups/daily/notion-2027-01-10.zip /tmp/
-cd /tmp && unzip notion-2027-01-10.zip
+d=$(mktemp -d /tmp/notion-restore.XXXXXX)   # private folder; /tmp is a RAM disk, cleared on reboot
+docker cp notion_backup:/backups/daily/notion-2027-01-10.zip "$d/"
+cd "$d" && python3 -m zipfile -e notion-2027-01-10.zip out   # the NAS has no unzip
 ```
-Larger workspaces come as a zip of `Export-…-Part-N.zip` files: unzip each part too. Pages are Markdown files and databases are CSVs, with attachments next to them. Restoring into Notion itself is manual and out of scope.
+Delete the folder when you're done (`rm -rf "$d"`): it holds the whole workspace. Larger workspaces come as a zip of `Export-…-Part-N.zip` files: extract each part too. Pages are Markdown files and databases are CSVs, with attachments next to them. Restoring into Notion itself is manual and out of scope.
 
 **Notion emails and inbox.** Each export sends a "your export is ready" email and adds an "export completed" notification to your Notion inbox. Filter the email in your mail client if you like. The backup leaves the inbox alone: it only reads from Notion and never marks anything as read.
 
