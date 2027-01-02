@@ -518,7 +518,7 @@ cd /tmp && unzip notion-2027-01-10.zip
 ```
 Larger workspaces come as a zip of `Export-…-Part-N.zip` files: unzip each part too. Pages are Markdown files and databases are CSVs, with attachments next to them. Restoring into Notion itself is manual and out of scope.
 
-**Notion emails and inbox.** Each export adds an "export completed" notification to your Notion inbox, and may send a "your export is ready" email. If the email comes, filter it in your mail client.
+**Notion emails and inbox.** Each export sends a "your export is ready" email and adds an "export completed" notification to your Notion inbox. Filter the email in your mail client if you like. The backup leaves the inbox alone: it only reads from Notion and never marks anything as read.
 
 **Tests.** `python3 -m unittest discover -s scripts/tests -p 'test_*.py'` (fake Notion and Healthchecks servers on 127.0.0.1, no real sleeping). To run them in the pinned image on the NAS:
 ```sh

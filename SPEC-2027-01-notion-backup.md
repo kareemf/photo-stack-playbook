@@ -116,7 +116,7 @@ API origin `https://app.notion.com` (where the web app and its cookies now live;
 
 - **Cookie lifetime:** `token_v2` lasts about a year unless you log out of that browser session. Tip: get it from a dedicated browser profile you never log out of. README documents the refresh: edit `notion.env`, then `docker restart notion_backup` (a single-file bind mount keeps the old file if an editor replaces it)
 - **Notion's internal API can change without notice.** The failure alert covers this; the fallback is the manual export
-- **Notion email:** each export may send a "your export is ready" email. Confirm in the spike; README suggests a mail filter
+- **Notion email and inbox:** each export sends a "your export is ready" email (confirmed on the first export) and adds an "export completed" notification to the Notion inbox. README suggests a mail filter; the script leaves the inbox alone, so it only ever reads from Notion
 - **Healthchecks alerts** show the check name; the reason is in the check's event log (README says so)
 - **Python versions:** the Mac has 3.15, the container 3.13. Tests run locally and inside the pinned image on the NAS
 
@@ -169,7 +169,7 @@ Work happens on the `notion-backup` branch (worktree off `main`).
 - [x] 2. Tests first: `scripts/tests/test_notion_backup.py` and fixtures; confirm they fail (88 tests; failed on the missing module)
 - [x] 3. `scripts/notion_backup.py` until the tests pass (88/88 in 3.5 s; four deliberate breaks of safety properties each caught)
 - [x] 4. `compose/notion.yml` (pinned `python:3.13.18-alpine@sha256:2dafa4c9…`, resolved on the Mac), Diun entry, Makefile, `.env.example`, `notion.env.example`, `.gitignore`, README, runbook
-- [ ] 5. Live spike (needs your cookies in a `notion.env` on the Mac): one `once` run into a scratch folder outside the repo. Any recording of raw responses uses a throwaway snippet in that scratch folder. Adjust code and the hand-written fixtures to the real shapes; grep gate before committing
+- [x] 5. Live spike (needs your cookies in a `notion.env` on the Mac): one `once` run into a scratch folder outside the repo. Any recording of raw responses uses a throwaway snippet in that scratch folder. Adjust code and the hand-written fixtures to the real shapes; grep gate before committing
   - [x] Cookies and space ID found (one space); `token_v2` accepted by `app.notion.com` and `www.notion.so`
   - [x] Old flow confirmed dead; new flow taken from a masked Safari capture of a page export; code, fixtures and tests switched to it (102 tests pass)
   - [x] Live workspace export: accepted; no `task_output` record, but an `export-completed` activity in `getNotificationLogV2` after about 15 min; downloaded with the script's own code from `file.notion.com` (533 MB, valid zip, 102 pages, private pages included); code, fixtures and tests switched to the notification flow
@@ -178,7 +178,8 @@ Work happens on the `notion-backup` branch (worktree off `main`).
   - [x] Destination created (`reem`, mode 700); `notion.env` copied, mode 600 (inherited ACLs had made it 777), plus a copy in `backups/config/`
   - [x] Tests in the pinned image on the NAS: Python 3.13.18, 102 OK
   - [x] With the real Compose settings: root with only `DAC_OVERRIDE` reads the secrets and writes the destination; root filesystem read-only
-  - [ ] Merge to `main`, push, `make notion up` (after the live run, so the NAS and Mac don't compete for the 3 hourly exports); manual run; zip permissions; restore test via `docker cp`; delete the Mac copy of `notion.env`
+  - [x] First real run on the NAS (`docker compose run … once` from the temporary worktree): ready after 15.7 min, `daily/notion-2027-01-01.zip` 532.8 MB with 102 pages, Healthchecks success; zips root-owned 0600, folders 0700; the monthly snapshot is a hard link; the log has no link, cookie or space ID
+  - [ ] Merge to `main`, push, `make notion up`; restore test via `docker cp`; delete the Mac copy of `notion.env`; remove the NAS worktree
 - [x] 7. Deliberate failure test (wrong cookie leads to a `/fail` alert), then restore: done from a separate wrong secrets file (nothing to restore); `auth` reason, `/start` then `/fail` received; the phone alert arrived
 - [ ] 8. Confirm the next scheduled run; ops log entries
 
@@ -195,3 +196,4 @@ Work happens on the `notion-backup` branch (worktree off `main`).
 - 2027-01-01 (live spike): Notion's old export flow is dead; switched to the web app's flow (`getSpaces` → `enqueueExportSpace` → poll `task_output` via `syncRecordValuesMain` → download from `file.notion.com`), with the web app's routing headers; API origin `app.notion.com`, file origins `file.notion.com` and `file.notion.so`; Notion's 3-exports-an-hour limit fails an attempt at once (no retries); a space missing from the login stops attempts for the day
 - 2027-01-01 (code review, Fable high): enqueue never re-sent after it may have been processed (duplicate exports would use up the hourly limit); `file_auth` only for replies from Notion's file host; a JSON 401 after `getSpaces` is `export_denied`, not a cookie failure; "never started" vs "still in progress" timeouts and sanitized status logging; failed lifecycles; tolerant `task_output` nesting and `bad_response` for malformed replies; space ID normalized and UUID-checked, user ID UUID-checked; rate-limit reason from `windowLimit`/`windowSeconds`; Compose passes `NOTION_RUN_AT`, `NOTION_EXPORT_TIMEOUT_MIN`, `NOTION_RUN_HARD_LIMIT_MIN`, `NOTION_MIN_SIZE_KB`. Not changed: no extra spacing after a rate-limited attempt (the window is sliding: the oldest export in it started before the attempt, so a slot frees within 60 minutes of the attempt); resuming a timed-out export waits until real export durations are known
 - 2027-01-01 (live workspace export): workspace exports report through an `export-completed` activity in `getNotificationLogV2` (`edits[0].link`), not the `task_output` record a page export uses, so the poll moved there and the `task_output`/lifecycle handling from the code review was dropped (the other review fixes stay); default export timeout raised from 30 to 60 minutes (the first export took about 15)
+- 2027-01-02: The "export ready" email arrives with each export (confirmed); the Notion inbox notification is left alone, so the script stays read-only
