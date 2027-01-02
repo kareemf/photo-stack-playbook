@@ -228,7 +228,7 @@ Risks:
 - A leaked service token gets someone past Access → they still need an Immich login. Tokens are per person and revocable.
 - Access or the tunnel misbehaves → the LAN URL and Tailscale still reach Immich, and removing the Access application restores today's behavior.
 
-### Phase 10 — SMART alerts with Scrutiny (approved 2027-01-02 after a Fable review; deployed same day)
+### Phase 10 — SMART alerts with Scrutiny (done 2027-01-02; plan reviewed by Fable)
 Why: UGOS push can't be configured (Phase 5). The heartbeat's `raid` check only fires after a drive has dropped out; SMART can warn days or weeks earlier. The NAS has no `smartctl`, so the check runs in a container. The user chose Scrutiny; Pushover app `nas-scrutiny` created, token stored as `PUSHOVER_TOKEN_SCRUTINY` in the NAS `.env` (backed up).
 
 Image: `ghcr.io/analogj/scrutiny:v0.11.0-omnibus@sha256:076dcf95…` (web UI + collector + InfluxDB in one container; v0.11.0 released 2026-12-16). Pinned by digest with the Watchtower opt-out label (a moving tag would hand near-root access to whatever upstream pushes, unattended); Diun announces new `vX.Y.Z-omnibus` releases for a manual bump.
@@ -263,10 +263,10 @@ Steps:
 - [x] 1. Compose + env changes on branch `phase-10-scrutiny`; `docker compose config` validates on the NAS. `.env`: token, data location, random InfluxDB password + token (backed up)
 - [x] 2. Started 2027-01-02 09:13 (only this service); data in `/volume2/scratch/scrutiny`
 - [x] 3. `smartctl --scan` lists all 7 (HDDs show as `-d scsi` but are read as SATA: full ATA attributes). The start-up collector run uploaded all 7; all **passed**. Temps: HDDs 43–48°C, NVMe 46–55°C; ~10,200 power-on hours each. InfluxDB: default token → 401, configured → 200; 8086 not reachable from the host; UI 200 on 8090
-- [ ] 4. Test alert: `POST /api/health/notify` → `success: true` (2027-01-02). Awaiting user: arrived from `nas-scrutiny` as an iOS notification?
-- [ ] 5. Review the first results: all 7 passed, none warn. Settings as shipped: `notify_level` 2 (failed only), `status_threshold` 3 (SMART + Scrutiny's failure-rate grading), `repeat_notifications` on. Recommendation: keep failed-only. Awaiting user decision
-- [ ] 6. User: Uptime Kuma Docker Container monitor for `scrutiny`
-- [ ] 7. Docs, ops log, merge to `main`, deploy the repo copy to the NAS
+- [x] 4. Test alert: `POST /api/health/notify` → `success: true`; user confirmed it arrived from `nas-scrutiny` (2027-01-02)
+- [x] 5. First results: all 7 passed, none warn. User agreed (2027-01-02): keep `notify_level` failed-only (warnings on the dashboard only); `status_threshold` 3, `repeat_notifications` on
+- [x] 6. Kuma Docker Container monitor `scrutiny` (id 11; 300s, 2 retries, Pushover) added by direct DB insert, copied from the `tailscale` monitor; up on first check. Backup `kuma.db.bak-20270102`
+- [x] 7. Docs, ops log, merged to `main` and deployed to the NAS (Diun restarted to load its new watch list)
 
 Risks:
 - Raw disk access: SYS_RAWIO + SYS_ADMIN plus the block devices is close to host root, not just "could write to the disks". Mitigations: official image pinned by digest, no Watchtower, devices read-only at the cgroup level, no public route, no Docker socket, LAN-only port.
